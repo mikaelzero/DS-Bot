@@ -2,12 +2,13 @@
 // module mounts when the switch is on. DS Bot owns what the provider leaves to its
 // caller: per-Bot levels, per-Bot app consent, one-Bot-per-app leases, the
 // indicator, and take-over/hand-back.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { dshVersion } from '../diagnostics.js'
 import { LEGACY_EXECUTABLES, LEGACY_NAME } from '../legacy.mjs'
-import { classify, isComputerTool, levelAllows, LEVELS, DRIVER_GLOBAL, DRIVER_LISTINGS, DRIVER_REFUSED } from './catalog.js'
+import { classify, isComputerTool, levelAllows, supportsAppOperation, LEVELS, DRIVER_GLOBAL, DRIVER_LISTINGS, DRIVER_REFUSED } from './catalog.js'
 import { createLeases } from './leases.js'
 import { prepareComputerHelper } from './mac-helper.js'
 import { REPLY_KIND, SOURCE_KIND } from '../constants.js'
@@ -26,6 +27,7 @@ const HANDOFF_TOOL = 'computer_handoff'
 // that ignores Bots) is never returned — an "Always" card answer becomes a per-Bot
 // grant and the question is answered as a session allow instead.
 const ALLOW_LABEL = 'Allow for this session'
+const LEGACY_ALLOW_LABEL = 'Allow for this task'
 const DENY_LABEL = 'Deny'
 const HANDOFF_REASONS = ['login', 'payment', 'captcha', 'confirm', 'other']
 const HANDBACK_TEXT = 'The user handed the computer back. Look at the app again before you go on.'
@@ -58,18 +60,45 @@ const PROTECTED_EXES = new Set(['dsbot', 'dsh', 'dsh-desktop', 'dsh-cua-native',
 
 export function isProtectedApp(app) {
   if (app === undefined || app === null) return false
-  const id = String(app.id ?? '').toLowerCase()
+  const id = String(app.id ?? '').trim().toLowerCase()
   if (PROTECTED_IDS.has(id)) return true
   const name = String(app.name ?? '').trim().toLowerCase()
   if (PROTECTED_NAMES.has(name)) return true
-  const base = (String(app.path ?? app.executablePath ?? '').split(/[\\/]/).pop() ?? '').toLowerCase().replace(/\.(exe|app)$/i, '')
+  const base = (String(app.path ?? app.executablePath ?? '').split(/[\\/]/).pop() ?? '').trim().toLowerCase().replace(/\.(exe|app)$/i, '')
   return PROTECTED_EXES.has(base)
 }
 
+const nonEmpty = value => (typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined)
 const normName = name => String(name ?? '').trim().toLowerCase()
-// The key an app grant and a lease share: the platform id (macOS bundle id / the
-// provider's application id) when known, else the display name.
-const appKeyOf = app => String(app?.id ?? app?.path ?? app?.executablePath ?? normName(app?.name) ?? '')
+const isGrantObject = entry => entry !== null && typeof entry === 'object' && !Array.isArray(entry)
+const isValidGrantKey = key => typeof key === 'string' && key.trim() !== ''
+// Display name is strictly for UI display, never an authorization identity.
+// Persistent grants require a stable platform id (e.g. bundleId) or canonical executable path.
+const stableIdentityOf = (app) => {
+  if (app === undefined || app === null) return undefined
+  return nonEmpty(app.id) ?? nonEmpty(app.path) ?? nonEmpty(app.executablePath)
+}
+const hasStableIdentity = app => stableIdentityOf(app) !== undefined
+const appKeyOf = app => stableIdentityOf(app) ?? ''
+const getAppIdentity = (result) => ({
+  name: nonEmpty(result?.authorization?.name) ?? nonEmpty(result?.name),
+  id: nonEmpty(result?.authorization?.id) ?? nonEmpty(result?.bundleId) ?? nonEmpty(result?.id),
+  executablePath: nonEmpty(result?.authorization?.executablePath) ?? nonEmpty(result?.executablePath) ?? nonEmpty(result?.path),
+})
+const unsavedAlwaysNotice = (appName, legacy = false) => legacy
+  ? `Always allow was not saved for ${appName}: the provider supplied no bundle ID. Access is allowed for this conversation only.`
+  : `Always allow was not saved for ${appName}: the provider supplied no stable application identity. Access is allowed for this conversation only.`
+const serializeValue = (value) => {
+  if (typeof value === 'string') return value
+  try { return JSON.stringify(value) } catch { return String(value) }
+}
+const appendNotice = (result, notice) => {
+  if (result === null || typeof result !== 'object') return result
+  const existing = Array.isArray(result.content) && result.content.length > 0
+    ? result.content
+    : (result.value !== undefined ? [{ type: 'text', text: serializeValue(result.value) }] : [])
+  return { ...result, content: [...existing, { type: 'text', text: notice }] }
+}
 
 export function install(rt) {
   const { ctx, state } = rt
@@ -82,6 +111,7 @@ export function install(rt) {
   const sessionApps = new Map()
   /** @type {Map<string, Map<string, 'once'|'deny'>>} `${botId}:${sessionId}` -> appKey -> this-session decision */
   const sessionDecisions = new Map()
+  const turnOperations = new Map()
   const shotMimes = new Map()
   const SHOT_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
   const SHOT_MIMES_MAX = 200
@@ -98,6 +128,22 @@ export function install(rt) {
   const holds = new Map()
   /** @type {Map<string, {botId:string, sessionId:string, appKey?:string, abort:AbortController}>} callId -> in-flight call */
   const inFlight = new Map()
+  /** @type {Map<string, string>} callId -> unsaved-always notice from pre-execute consent */
+  const pendingNotices = new Map()
+  const PENDING_NOTICES_MAX = 100
+  const notePendingNotice = (callId, notice) => {
+    if (typeof callId !== 'string' || notice === undefined) return
+    pendingNotices.delete(callId)
+    pendingNotices.set(callId, notice)
+    while (pendingNotices.size > PENDING_NOTICES_MAX) pendingNotices.delete(pendingNotices.keys().next().value)
+  }
+  const takePendingNotice = (callId) => {
+    if (typeof callId !== 'string') return undefined
+    const notice = pendingNotices.get(callId)
+    if (notice !== undefined) pendingNotices.delete(callId)
+    return notice
+  }
+  const callScope = new AsyncLocalStorage()
   /** @type {Map<string, {agent:any, mode:string, lifts:Array<()=>void>, handoffLift?:()=>void, triedDeny:Set<string>}>} */
   const applied = new Map()
   const disposedAgents = new WeakSet()
@@ -118,7 +164,11 @@ export function install(rt) {
 
   const enabled = () => state.computer?.enabled === true
   const levelOf = bot => (LEVELS.includes(bot?.computer?.level) ? bot.computer.level : 'background')
-  const grantsOf = bot => (bot?.computer?.apps ?? {})
+  const grantsOf = (bot) => {
+    const raw = bot?.computer?.apps
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    return Object.fromEntries(Object.entries(raw).filter(([key, entry]) => isValidGrantKey(key) && isGrantObject(entry)))
+  }
   const controlOf = (botId) => {
     let entry = control.get(botId)
     if (entry === undefined) control.set(botId, entry = { state: 'idle', steps: [], allowForegroundUntil: 0 })
@@ -218,6 +268,7 @@ export function install(rt) {
     return ensuring
   }
   async function unmountProvider() {
+    clearOperationApprovals(() => true)
     const fiber = providerFiber
     providerFiber = undefined
     mountedByUs = false
@@ -440,11 +491,18 @@ export function install(rt) {
     }
     const args = exec.arguments ?? {}
     if (call.method === 'launch_app') {
-      const id = [args.bundle_id, args.bundleId, args.app_id, args.appId].find(value => typeof value === 'string' && value !== '')
-      const path = [args.path, args.app_path, args.executable_path, args.executablePath].find(value => typeof value === 'string' && value !== '')
-      const name = [args.name, args.app_name, args.appName, args.app].find(value => typeof value === 'string' && value !== '')
+      const id = nonEmpty(args.bundle_id) ?? nonEmpty(args.bundleId) ?? nonEmpty(args.app_id) ?? nonEmpty(args.appId)
+      const path = nonEmpty(args.path) ?? nonEmpty(args.app_path) ?? nonEmpty(args.executable_path) ?? nonEmpty(args.executablePath)
+      const name = nonEmpty(args.name) ?? nonEmpty(args.app_name) ?? nonEmpty(args.appName) ?? nonEmpty(args.app)
       if (id === undefined && path === undefined && name === undefined) return undefined
-      return { key: appKeyOf({ id, path, name }), name: name ?? path ?? id, id, path, tentative: true }
+      const stable = stableIdentityOf({ id, path })
+      return {
+        key: stable ?? `launch:${exec.callId ?? randomUUID()}`,
+        name: name ?? path ?? id,
+        ...(id !== undefined ? { id } : {}),
+        ...(path !== undefined ? { path } : {}),
+        tentative: true,
+      }
     }
     const pid = [args.pid, args.appPid, args.windowPid, args.target_pid].find(value => Number.isInteger(value))
     if (pid !== undefined) {
@@ -473,18 +531,18 @@ export function install(rt) {
     const sessionId = exec.agent?.id
     if (sessionId === undefined || result === null || typeof result !== 'object') return
     if (call.provider === 'cua' && call.method === 'getApp') {
-      const handle = result.appHandle
-      const authorization = result.authorization ?? {}
-      const identity = { name: authorization.name ?? result.name, id: authorization.id ?? result.bundleId ?? result.id, executablePath: authorization.executablePath ?? result.executablePath ?? result.path }
-      if (typeof handle === 'string' && (typeof identity.name === 'string' || typeof identity.id === 'string')) {
-        const app = { key: appKeyOf(identity), name: String(identity.name ?? 'app'), id: identity.id, path: identity.executablePath, pid: result.pid ?? undefined }
+      const handle = nonEmpty(result.appHandle)
+      const identity = getAppIdentity(result)
+      const stableKey = stableIdentityOf(identity)
+      if (handle !== undefined && (identity.name !== undefined || stableKey !== undefined)) {
+        const app = {
+          key: stableKey ?? `handle:${handle}`,
+          name: identity.name ?? identity.id ?? identity.executablePath ?? 'app',
+          ...(identity.id !== undefined ? { id: identity.id } : {}),
+          ...(identity.executablePath !== undefined ? { path: identity.executablePath } : {}),
+          pid: result.pid ?? undefined,
+        }
         appsOfSession(sessionId).set(`handle:${handle}`, app)
-        // An Always grant recorded name-only learns the id, so a later revoke can
-        // drop the provider's persistent decision too.
-        const owner = rt.botOf(rt.selfOf(sessionId))
-        const grant = owner === undefined || identity.id === undefined ? undefined
-          : Object.values(grantsOf(owner)).find(entry => entry.id === undefined && normName(entry.name) === normName(app.name))
-        if (grant !== undefined) { grant.id = identity.id; await rt.save() }
       }
       return
     }
@@ -496,16 +554,16 @@ export function install(rt) {
     const body = result.structuredContent !== null && typeof result.structuredContent === 'object' && !Array.isArray(result.structuredContent)
       ? result.structuredContent
       : result
-    const textOf = value => (typeof value === 'string' && value.trim() !== '' ? value : undefined)
     const recordPid = (item, known = {}) => {
       // list_apps lists installed apps too; their pid is 0 and is no target.
       const pid = [item?.pid, item?.appPid, item?.app_pid, item?.processId].find(value => Number.isInteger(value) && value > 0)
       if (pid === undefined) return undefined
-      const id = item.bundle_id ?? item.bundleId ?? item.id ?? item.app_id ?? item.appId ?? known.id
-      const path = item.launch_path ?? item.path ?? item.executablePath ?? item.executable_path ?? item.exe_path ?? known.path
-      const name = textOf(item.name) ?? textOf(item.app_name) ?? textOf(item.appName) ?? textOf(item.title) ?? textOf(item.window_title) ?? known.name
+      const id = nonEmpty(item.bundle_id) ?? nonEmpty(item.bundleId) ?? nonEmpty(item.id) ?? nonEmpty(item.app_id) ?? nonEmpty(item.appId) ?? nonEmpty(known.id)
+      const path = nonEmpty(item.launch_path) ?? nonEmpty(item.path) ?? nonEmpty(item.executablePath) ?? nonEmpty(item.executable_path) ?? nonEmpty(item.exe_path) ?? nonEmpty(known.path)
+      const name = nonEmpty(item.name) ?? nonEmpty(item.app_name) ?? nonEmpty(item.appName) ?? nonEmpty(item.title) ?? nonEmpty(item.window_title) ?? nonEmpty(known.name)
+      const stable = stableIdentityOf({ id, path })
       const app = {
-        key: appKeyOf({ id, path, name }),
+        key: stable ?? `pid:${pid}`,
         name: name ?? `pid ${pid}`,
         ...(id !== undefined ? { id } : {}),
         ...(path !== undefined ? { path } : {}),
@@ -514,14 +572,15 @@ export function install(rt) {
       apps.set(`pid:${pid}`, app)
       return app
     }
-    const recordTitle = (item) => {
-      const title = textOf(item?.title)
-      return title === undefined ? undefined : { key: `title:${normName(title)}`, name: title }
+    const recordTitle = (item, windowId) => {
+      const title = nonEmpty(item?.title)
+      if (title === undefined) return undefined
+      return { key: windowId !== undefined ? `window:${windowId}` : `title:${normName(title)}`, name: title }
     }
     const recordItem = (item, known = {}) => {
-      const app = recordPid(item, known) ?? recordTitle(item)
-      if (app === undefined) return
       const windowId = [item?.window_id, item?.windowId, item?.wid].find(value => value !== undefined && value !== null)
+      const app = recordPid(item, known) ?? recordTitle(item, windowId)
+      if (app === undefined) return
       if (windowId !== undefined) apps.set(`window:${windowId}`, app)
     }
     const lists = [body.apps, body.windows, body.items, Array.isArray(body) ? body : undefined]
@@ -532,14 +591,14 @@ export function install(rt) {
         // list_apps carries each app's windows; they identify the same app.
         if (!Array.isArray(item?.windows)) continue
         for (const win of item.windows) {
-          recordItem(win, { id: item.bundle_id ?? item.id, path: item.launch_path ?? item.path, name: textOf(item.name) })
+          recordItem(win, { id: nonEmpty(item.bundle_id) ?? nonEmpty(item.id), path: nonEmpty(item.launch_path) ?? nonEmpty(item.path), name: nonEmpty(item.name) })
         }
       }
     }
     // launch_app answers with the launched app and its windows; the windows carry
     // the same identity as the app, so a window call resolves to that same grant.
     if (call.method === 'launch_app') {
-      const known = { id: body.bundle_id ?? body.id, path: body.launch_path ?? body.path, name: textOf(body.name) }
+      const known = { id: nonEmpty(body.bundle_id) ?? nonEmpty(body.id), path: nonEmpty(body.launch_path) ?? nonEmpty(body.path), name: nonEmpty(body.name) }
       for (const win of Array.isArray(body.windows) ? body.windows : []) recordItem(win, known)
       recordItem(body)
     }
@@ -577,26 +636,50 @@ export function install(rt) {
   }
   // Consent after a real getApp: the model only keeps the handle when the Bot may
   // use the app. A refusal drops the handle record and returns an error envelope.
-  const consentAfterGetApp = async (exec, call, result) => {
+  const consentAfterGetApp = async (exec, result, flightConsent) => {
     const sessionId = exec.agent?.id
-    const handle = result?.appHandle
-    if (sessionId === undefined || typeof handle !== 'string') return undefined
+    const handle = nonEmpty(result?.appHandle)
+    if (sessionId === undefined || handle === undefined) return undefined
     const bot = rt.botOf(rt.selfOf(sessionId))
     if (bot === undefined) return undefined
-    const authorization = result.authorization ?? {}
-    const identity = { name: authorization.name ?? result.name, id: authorization.id ?? result.bundleId ?? result.id, executablePath: authorization.executablePath ?? result.executablePath ?? result.path }
-    const app = { key: appKeyOf(identity), name: String(identity.name ?? 'app'), id: identity.id, path: identity.executablePath }
+    const identity = getAppIdentity(result)
+    const stableKey = stableIdentityOf(identity)
+    const app = {
+      key: stableKey ?? `handle:${handle}`,
+      name: identity.name ?? identity.id ?? identity.executablePath ?? 'app',
+      ...(identity.id !== undefined ? { id: identity.id } : {}),
+      ...(identity.executablePath !== undefined ? { path: identity.executablePath } : {}),
+    }
     // The handle record stays, so a retry on it names why it was refused —
     // protected or denied — instead of looking like a revoke.
     const refuse = (reason) => ({ app: app.name, reason, envelope: { isError: true, content: [{ type: 'text', text: `Error: ${reason}` }] } })
     if (isProtectedApp({ name: app.name, id: app.id, path: app.path })) return refuse(`${bot.name} cannot use ${app.name}: that application is protected.`)
+    if (identity.name === undefined && stableKey === undefined) return refuse(`${bot.name} cannot use an application without an identity.`)
     const decisions = decisionsOf(bot.id, sessionId)
-    const decision = decisions.get(app.key) ?? decisions.get(normName(app.name))
+    const decision = decisions.get(app.key)
     if (decision === 'deny') return refuse(`The user did not allow ${bot.name} to use ${app.name}.`)
+    if (flightConsent !== undefined && !exec.signal?.aborted) {
+      if (flightConsent.answer === 'deny') {
+        decisions.set(app.key, 'deny')
+        return refuse(`The user did not allow ${bot.name} to use ${app.name}.`)
+      }
+      const canPersist = flightConsent.legacy
+        ? (app.id !== undefined && app.id === nonEmpty(result.bundleId))
+        : stableKey !== undefined
+      if (flightConsent.answer === 'always' && canPersist) {
+        await recordGrant(bot, app, flightConsent.path)
+      } else {
+        decisions.set(app.key, 'once')
+        if (flightConsent.answer === 'always') {
+          return { notice: unsavedAlwaysNotice(app.name, flightConsent.legacy) }
+        }
+      }
+      return undefined
+    }
     if (decision === 'once' || grantFor(bot, app) !== undefined) return undefined
-    const verdict = await driverConsent(exec, bot, sessionId, app)
-    if (verdict !== 'allow') return refuse(verdict)
-    return undefined
+    const verdict = await driverConsent(exec, bot, sessionId, app, stableKey !== undefined)
+    if (verdict.allowed !== true) return refuse(verdict.reason)
+    return verdict.notice !== undefined ? { notice: verdict.notice } : undefined
   }
   // ---- On-screen Bot cursor: where a just-finished action pointed ----
   // cua reports window bounds in global points and screenshot pixel sizes per
@@ -747,8 +830,10 @@ export function install(rt) {
   }
 
   // The display name the lease and the card show for an appKey, from any session's
-  // records or the key itself.
+  // records or the key itself. Foreground leases carry appKey: null.
   const appNameOf = (key) => {
+    if (typeof key !== 'string') return null
+    if (key === '') return 'an app'
     for (const map of sessionApps.values()) {
       for (const app of map.values()) if (app.key === key) return app.name
     }
@@ -763,32 +848,64 @@ export function install(rt) {
     return map
   }
   const grantFor = (bot, app) => {
+    const appId = nonEmpty(app?.id)
+    const appPath = nonEmpty(app?.path) ?? nonEmpty(app?.executablePath)
+    if (appId === undefined && appPath === undefined) return undefined
     const grants = grantsOf(bot)
-    const byKey = grants[app.key]
-    if (byKey !== undefined) return byKey
-    if (app.id !== undefined) return Object.values(grants).find(grant => grant.id === app.id)
-    // The name decides only when no id or path can: the macOS consent question
-    // carries a name alone. A same-named app with its own identity asks again.
-    if (app.path !== undefined) return undefined
-    const wanted = normName(app.name)
-    return Object.values(grants).find(grant => normName(grant.name) === wanted)
+    const isStableMatch = (entry) => {
+      if (!isGrantObject(entry)) return false
+      const grantId = nonEmpty(entry.id)
+      const grantPath = nonEmpty(entry.path) ?? nonEmpty(entry.executablePath)
+      if (grantId === undefined && grantPath === undefined) return false
+      if (appId !== undefined && grantId !== undefined) return grantId === appId
+      if (grantId !== undefined || appId !== undefined) return false
+      return appPath !== undefined && grantPath !== undefined && grantPath === appPath
+    }
+    const stableKey = appId ?? appPath
+    if (Object.hasOwn(grants, stableKey) && isStableMatch(grants[stableKey])) return grants[stableKey]
+    return Object.values(grants).find(isStableMatch)
   }
-  const recordGrant = async (bot, app) => {
+  const recordGrant = async (bot, app, path, level) => {
+    const id = nonEmpty(app?.id)
+    const grantPath = nonEmpty(path) ?? nonEmpty(app?.path) ?? nonEmpty(app?.executablePath)
+    const key = id ?? grantPath
+    if (key === undefined) return false
+    const previousLevel = grantFor(bot, { id, path: grantPath })?.level
+    const grantLevel = LEVELS.indexOf(level) > LEVELS.indexOf(previousLevel) ? level : previousLevel
     bot.computer ??= {}
-    bot.computer.apps ??= {}
-    bot.computer.apps[app.key] = { name: app.name, ...(app.id !== undefined ? { id: app.id } : {}), grantedAt: Date.now() }
-    await rt.save()
+    const apps = bot.computer.apps ?? {}
+    const previous = Object.hasOwn(apps, key) ? apps[key] : undefined
+    const grant = {
+      name: nonEmpty(app?.name) ?? key,
+      ...(id !== undefined ? { id } : {}),
+      ...(grantPath !== undefined ? { path: grantPath } : {}),
+      ...(grantLevel === 'background' || grantLevel === 'foreground' ? { level: grantLevel } : {}),
+      grantedAt: Date.now(),
+    }
+    bot.computer.apps = { ...apps, [key]: grant }
+    try {
+      await rt.save()
+    } catch (error) {
+      const current = bot.computer.apps
+      if (current?.[key] === grant) {
+        if (previous === undefined) delete current[key]
+        else current[key] = previous
+      }
+      throw error
+    }
+    return true
   }
   // App-access prompt card. Group-session asks carry `roomId` so the group header
   // island and details panel can answer them in place instead of sending the user to
   // the Bot's own chat (#1623). Resolves 'always' | 'once' | 'deny'.
-  const askAppAccess = ({ botId, sessionId, callId, app, signal }) => new Promise((resolve) => {
+  const askAppAccess = ({ botId, sessionId, callId, app, signal, operation }) => new Promise((resolve) => {
     if (signal?.aborted) { resolve('deny'); return }
     const id = randomUUID()
     const roomId = rt.groupOwners?.get(sessionId)?.roomId ?? rt.taskOwners?.get(sessionId)?.roomId
     const onAbort = () => { entry.resolve('deny') }
     const entry = {
-      id, botId, sessionId, appName: app.name, at: Date.now(),
+      id, botId, sessionId, appKey: app.key, appName: app.name, at: Date.now(),
+      ...(operation !== undefined ? { operation, canAlways: hasStableIdentity(app) } : {}),
       ...(roomId !== undefined ? { roomId } : {}),
       ...(app.icon !== undefined ? { icon: app.icon } : {}),
       ...(callId !== undefined ? { callId } : {}),
@@ -813,11 +930,52 @@ export function install(rt) {
     if (roomId !== undefined) rt.yieldRoomTurn?.(sessionId)
     signal?.addEventListener?.('abort', onAbort, { once: true })
   })
-  const answerAppAccess = (id, answer) => {
+  const answerAppAccess = (id, answer, operation) => {
     const entry = pendingAsks.get(String(id ?? ''))
     if (entry === undefined) return false
-    entry.resolve(['always', 'once', 'deny'].includes(answer) ? answer : 'deny')
+    if (entry.operation !== undefined && entry.operation !== operation) {
+      throw new Error('Update this client to approve the requested computer access level.')
+    }
+    entry.resolve(answer === 'always' && entry.canAlways === false ? 'once' : ['always', 'once', 'deny'].includes(answer) ? answer : 'deny')
     return true
+  }
+  const turnOperationKey = (sessionId, app) => JSON.stringify([sessionId, app.key])
+  const temporaryLevel = (sessionId, app) => turnOperations.get(turnOperationKey(sessionId, app))?.level
+  const appLevelAllows = (bot, sessionId, app, kind) => levelAllows(temporaryLevel(sessionId, app), kind)
+    || levelAllows(grantFor(bot, app)?.level, kind)
+  const clearOperationApprovals = (matches) => {
+    for (const [key, entry] of turnOperations) if (matches(entry)) turnOperations.delete(key)
+    for (const ask of pendingAsks.values()) {
+      if (ask.operation !== undefined && matches(ask)) ask.resolve('deny')
+    }
+  }
+  const requestOperation = async (exec, bot, app, kind) => {
+    const sessionId = exec.agent.id
+    if (decisionsOf(bot.id, sessionId).get(app.key) === 'deny') return false
+    const key = turnOperationKey(sessionId, app)
+    let entry = turnOperations.get(key)
+    if (entry === undefined) {
+      entry = { botId: bot.id, sessionId, appKey: app.key, denied: new Set(), pending: new Map() }
+      turnOperations.set(key, entry)
+    }
+    if (entry.denied.has(kind) || entry.denied.has('background')) return false
+    const pending = entry.pending.get(kind)
+    if (pending !== undefined) return pending
+    const request = (async () => {
+      const active = () => turnOperations.get(key) === entry && exec.signal?.aborted !== true && enabled() && levelOf(bot) !== 'off'
+      const answer = await askAppAccess({ botId: bot.id, sessionId, callId: exec.callId, app, signal: exec.signal, operation: kind })
+      if (!active()) return false
+      if (answer === 'deny') {
+        entry.denied.add(kind)
+        return false
+      }
+      if (answer === 'always') await recordGrant(bot, app, undefined, kind)
+      if (!active()) return false
+      if (!levelAllows(entry.level, kind)) entry.level = kind
+      return true
+    })()
+    entry.pending.set(kind, request)
+    try { return await request } finally { entry.pending.delete(kind) }
   }
   // macOS: the provider's own getApp and system-pointer consent questions reach us as
   // user-questions requests. For Bot Sessions DS Bot answers them itself, by the Bot's
@@ -833,42 +991,82 @@ export function install(rt) {
     await rt.load()
     const bot = rt.botOf(rt.selfOf(sessionId))
     if (bot === undefined || !rt.isBotSession(sessionId)) return next()
+    const currentCall = callScope.getStore()
     if (pointerQuestion !== undefined) {
-      const allowed = enabled() && levelAllows(levelOf(bot), 'foreground')
+      const scoped = currentCall?.sessionId === sessionId && currentCall.kind === 'foreground' && currentCall.app !== undefined
+        && supportsAppOperation(currentCall.call) && appLevelAllows(bot, sessionId, currentCall.app, 'foreground')
+      const allowed = enabled() && levelOf(bot) !== 'off' && controlOf(bot.id).state !== 'user'
+        && request.signal?.aborted !== true && (levelAllows(levelOf(bot), 'foreground') || scoped)
       const choice = allowed ? (pointerQuestion.intent?.approve ?? ALLOW_LABEL) : (pointerQuestion.intent?.reject ?? DENY_LABEL)
       return { answers: [{ id: 'cua-mouse-control', selected: [choice] }] }
     }
     if (!enabled()) return next()
-    const app = { name: String(question.intent?.subject?.name ?? ''), icon: question.intent?.subject?.icon }
-    app.key = appKeyOf(app)
     const deny = () => ({ answers: [{ id: 'cua-app-access', selected: [DENY_LABEL] }] })
-    const allow = () => ({ answers: [{ id: 'cua-app-access', selected: [ALLOW_LABEL] }] })
+    const legacy = question.intent === undefined && question.options?.some(option => option.label === LEGACY_ALLOW_LABEL)
+    const allow = () => ({ answers: [{ id: 'cua-app-access', selected: [legacy ? LEGACY_ALLOW_LABEL : ALLOW_LABEL] }] })
+    const flight = currentCall?.call?.method === 'getApp' ? currentCall : undefined
+    const subject = question.intent?.subject
+    const app = legacy
+      ? {
+          name: nonEmpty(question.question?.match(/^Allow Computer Use to launch if needed, read, capture, and control (.+)\?$/)?.[1]) ?? '',
+          path: nonEmpty(question.detail?.match(/^Application: (\/[^\r\n]+)\nTask access applies to the selected application instance[^\r\n]*$/)?.[1]),
+        }
+      : {
+          name: nonEmpty(subject?.name) ?? '',
+          id: nonEmpty(subject?.id) ?? nonEmpty(subject?.bundleId),
+          path: nonEmpty(subject?.executablePath) ?? nonEmpty(subject?.path),
+          icon: subject?.icon,
+        }
+    app.key = appKeyOf(app)
+    if (!normName(app.name) || (legacy && flight?.sessionId !== sessionId)) return deny()
     if (isProtectedApp(app)) return deny()
-    if (grantFor(bot, app) !== undefined) return allow()
-    const call = [...inFlight.values()].find(item => item.sessionId === sessionId)
+    const stable = hasStableIdentity(app)
+    // Legacy DSH can launch the app before returning its bundle ID. A matching
+    // path alone cannot authorize that launch.
+    if (!legacy && stable && grantFor(bot, app) !== undefined) return allow()
+    if (!legacy && stable) {
+      const prior = decisionsOf(bot.id, sessionId).get(app.key)
+      if (prior === 'once') return allow()
+      if (prior === 'deny') return deny()
+    }
+    const call = flight?.sessionId === sessionId ? flight : [...inFlight.values()].find(item => item.sessionId === sessionId)
     const answer = await askAppAccess({ botId: bot.id, sessionId, callId: call?.callId, app, signal: request.signal })
+    if (legacy) {
+      flight.consent = { answer, path: app.path, legacy: true }
+      return answer === 'deny' ? deny() : allow()
+    }
+    if (!stable || (flight?.sessionId === sessionId && app.id === undefined)) {
+      // Display name alone is never an authorization identity; when getApp is in
+      // flight without a verified platform id yet, defer persistence and session
+      // scoping to consentAfterGetApp once getApp returns the real identity/handle.
+      if (flight?.sessionId === sessionId) flight.consent = { answer, path: app.path, legacy: false }
+      return answer === 'deny' ? deny() : allow()
+    }
     if (answer === 'always') {
-      await recordGrant(bot, { ...app, name: app.name })
+      await recordGrant(bot, app)
       return allow()
     }
     decisionsOf(bot.id, sessionId).set(app.key, answer === 'once' ? 'once' : 'deny')
     return answer === 'once' ? allow() : deny()
   }, { prepend: true })
-  // Windows/Linux: no consent inside the provider, so the first call that targets an
-  // app asks through the same card, before the call runs.
-  const driverConsent = async (exec, bot, sessionId, app) => {
-    if (grantFor(bot, app) !== undefined) return 'allow'
+  // Windows/Linux (and fallback macOS consent): no consent inside the provider, so
+  // the first call that targets an app asks through the same card.
+  const driverConsent = async (exec, bot, sessionId, app, persist = hasStableIdentity(app)) => {
+    if (grantFor(bot, app) !== undefined || temporaryLevel(sessionId, app) !== undefined) return { allowed: true }
     const decisions = decisionsOf(bot.id, sessionId)
     const before = decisions.get(app.key)
-    if (before === 'once') return 'allow'
-    if (before === 'deny') return `The user did not allow ${bot.name} to use ${app.name} in this conversation.`
+    if (before === 'once') return { allowed: true }
+    if (before === 'deny') return { allowed: false, reason: `The user did not allow ${bot.name} to use ${app.name} in this conversation.` }
     const answer = await askAppAccess({ botId: bot.id, sessionId, callId: exec.callId, app, signal: exec.signal })
-    if (answer === 'always') {
+    const canPersist = persist && hasStableIdentity(app)
+    if (answer === 'always' && canPersist) {
       await recordGrant(bot, app)
-      return 'allow'
+      return { allowed: true }
     }
-    decisions.set(app.key, answer === 'once' ? 'once' : 'deny')
-    return answer === 'once' ? 'allow' : `The user did not allow ${bot.name} to use ${app.name}.`
+    decisions.set(app.key, answer === 'deny' ? 'deny' : 'once')
+    if (answer === 'deny') return { allowed: false, reason: `The user did not allow ${bot.name} to use ${app.name}.` }
+    if (answer === 'always') return { allowed: true, notice: unsavedAlwaysNotice(app.name) }
+    return { allowed: true }
   }
 
   // ---- User-presence gating (the desktop app reports idle seconds) ----
@@ -888,9 +1086,8 @@ export function install(rt) {
     }
     if (providerStatus.state === 'occupied') return { kind: 'deny', reason: 'Another Computer Use plugin is in use, so Bots cannot use the computer. The user can see this in Settings → Computer use.' }
     const level = levelOf(bot)
-    if (!levelAllows(level, call.kind)) {
-      return { kind: 'deny', reason: `${bot.name} is set to "${LEVEL_LABEL[level]}" for computer use, so it cannot run ${call.method} (${call.kind}). The user can change this in the Bot's Control card or in Settings → Computer use.` }
-    }
+    const levelRefusal = () => ({ kind: 'deny', reason: `${bot.name} is set to "${LEVEL_LABEL[level] ?? 'off'}" for computer use, so it cannot run ${call.method} (${call.kind}). The user can change this in the Bot's Control card or in Settings → Computer use.` })
+    if (level === 'off') return levelRefusal()
     const ctl = controlOf(bot.id)
     if (ctl.state === 'user') {
       return { kind: 'deny', reason: `The user is operating the computer for ${bot.name}. Wait until they hand it back.` }
@@ -901,28 +1098,39 @@ export function install(rt) {
     if (app !== undefined && isProtectedApp({ name: app.name, id: app.id ?? (app.tentative === true ? app.name : undefined), path: app.path ?? (app.tentative === true ? app.name : undefined) })) {
       return { kind: 'deny', reason: `${bot.name} cannot use ${app.name}: that application is protected.` }
     }
+    if (call.provider === 'cua' && app?.unknown === true) {
+      return { kind: 'deny', reason: `Access to ${app.name} was revoked. Select it again with getApp.` }
+    }
+    if (call.provider === 'cua-driver' && DRIVER_REFUSED.has(call.method)) {
+      return { kind: 'deny', reason: `Bots may not use ${call.method}.` }
+    }
+    const appScoped = app !== undefined && app.unknown !== true && app.tentative !== true && supportsAppOperation(call)
+    const hasOperation = () => levelAllows(levelOf(bot), call.kind) || (appScoped && appLevelAllows(bot, sessionId, app, call.kind))
+    let justApproved = false
+    if (!hasOperation()) {
+      if (!appScoped) return levelRefusal()
+      justApproved = await requestOperation(exec, bot, app, call.kind)
+      if (!justApproved) {
+        return { kind: 'deny', reason: `The user did not approve ${LEVEL_LABEL[call.kind]} of ${app.name} for this turn. Use the access you already have and report any step you could not complete.` }
+      }
+    }
     // Every refusal is decided before a lease is taken.
     if (call.provider === 'cua' && app !== undefined && app.tentative !== true) {
-      if (app.unknown === true) {
-        return { kind: 'deny', reason: `Access to ${app.name} was revoked. Select it again with getApp.` }
-      }
       // macOS: DS Bot requires its own Always grant or a "This time" for this
       // Session, so a revoke bites at once. A saved DSH decision can let getApp
       // through without asking here; then the first real call asks by card.
       const decisions = decisionsOf(bot.id, sessionId)
-      const decision = decisions.get(app.key) ?? decisions.get(normName(app.name))
+      const decision = decisions.get(app.key)
       if (decision === 'deny') {
         return { kind: 'deny', reason: `The user did not allow ${bot.name} to use ${app.name}.` }
       }
       if (decision !== 'once' && grantFor(bot, app) === undefined) {
-        const verdict = await driverConsent(exec, bot, sessionId, app)
-        if (verdict !== 'allow') return { kind: 'deny', reason: verdict }
+        const verdict = await driverConsent(exec, bot, sessionId, app, hasStableIdentity(app))
+        if (verdict.allowed !== true) return { kind: 'deny', reason: verdict.reason }
+        if (verdict.notice !== undefined) notePendingNotice(exec.callId, verdict.notice)
       }
     }
     if (call.provider === 'cua-driver') {
-      if (DRIVER_REFUSED.has(call.method)) {
-        return { kind: 'deny', reason: `Bots may not use ${call.method}.` }
-      }
       if (app === undefined) {
         if (call.method === 'get_desktop_state') {
           return { kind: 'deny', reason: 'Bots cannot capture the whole desktop. Call get_window_state for a window from list_windows.' }
@@ -935,12 +1143,16 @@ export function install(rt) {
       } else if (app.unknown === true) {
         return { kind: 'deny', reason: `${bot.name} does not know ${app.name}. List the windows or apps first.` }
       } else {
-        const verdict = await driverConsent(exec, bot, sessionId, app)
-        if (verdict !== 'allow') return { kind: 'deny', reason: verdict }
+        const verdict = await driverConsent(exec, bot, sessionId, app, hasStableIdentity(app))
+        if (verdict.allowed !== true) return { kind: 'deny', reason: verdict.reason }
+        if (verdict.notice !== undefined) notePendingNotice(exec.callId, verdict.notice)
       }
       injectDriverSession(exec, call, bot.id)
       await ensureDriverSession(exec, call)
       await ensureDriverCursorOff(exec, bot.id)
+    }
+    if (exec.signal?.aborted || !enabled() || levelOf(bot) === 'off' || !isBotAt(sessionId) || ctl.state === 'user' || !hasOperation()) {
+      return { kind: 'deny', reason: 'Computer access changed while the call was waiting. Check the current state before trying again.' }
     }
     if (call.kind !== 'observe' && app !== undefined) {
       const held = leases.holderOfApp(app.key)
@@ -953,7 +1165,7 @@ export function install(rt) {
       if (held !== undefined && held.botId !== bot.id) {
         return { kind: 'deny', reason: `${rt.botOf(held.botId)?.name ?? 'Another Bot'} is using the foreground. Wait until it is done.` }
       }
-      if (Date.now() >= ctl.allowForegroundUntil && userBusy()) {
+      if (!justApproved && Date.now() >= ctl.allowForegroundUntil && userBusy()) {
         ctl.state = 'waiting'
         ctl.waitingFor = 'user-idle'
         return { kind: 'deny', reason: 'The user is using the computer right now, so foreground actions wait. Try again later, or wait until they let you continue.' }
@@ -987,13 +1199,14 @@ export function install(rt) {
     if (botId === undefined || !rt.isBotSession(sessionId)) return next()
     const app = targetAppOf(exec, call)
     const abort = new AbortController()
-    const flight = { botId, sessionId, callId: exec.callId, appKey: app?.key, abort }
+    const flight = { botId, sessionId, callId: exec.callId, appKey: app?.key, app, kind: call.kind, call, abort }
     if (typeof exec.callId === 'string') inFlight.set(exec.callId, flight)
     const previous = exec.signal
     exec.signal = previous !== undefined ? AbortSignal.any([previous, abort.signal]) : abort.signal
     const started = Date.now()
+    const getApp = call.provider === 'cua' && call.method === 'getApp'
     try {
-      const result = await next()
+      let result = await (call.provider === 'cua' ? callScope.run(flight, next) : next())
       // DSH hands a failed tool body back as an error envelope, not an exception.
       if (call.provider === 'cua-driver' && isSessionEnded(result)) {
         await startDriverSession(exec, driverSessionKey(exec))
@@ -1005,17 +1218,24 @@ export function install(rt) {
       const payload = result !== null && typeof result === 'object' && result.isError !== true
         ? (result.value !== null && typeof result.value === 'object' ? result.value : result)
         : null
+      const pendingNotice = takePendingNotice(exec.callId)
       await recordAppResult(exec, call, payload)
       // A successful getApp returns its handle whether or not the provider's own
       // consent ran (its session decisions persist for the Bot's whole Session,
       // so a revoked app never asks again). DS Bot decides here by its own rules:
       // protected, an earlier deny, a This time or a grant, else the same card.
-      if (call.provider === 'cua' && call.method === 'getApp' && payload !== null && typeof payload === 'object') {
-        const consent = await consentAfterGetApp(exec, call, payload)
-        if (consent !== undefined) {
+      if (getApp && payload !== null && typeof payload === 'object') {
+        const consent = await consentAfterGetApp(exec, payload, flight.consent)
+        if (consent?.envelope !== undefined) {
           noteStep(botId, { time: started, callId: exec.callId, app: consent.app, action: call.method ?? exec.name, kind: call.kind, ok: false, error: consent.reason })
           return consent.envelope
         }
+        if (consent?.notice !== undefined) {
+          result = appendNotice(result, consent.notice)
+        }
+      }
+      if (pendingNotice !== undefined && payload !== null) {
+        result = appendNotice(result, pendingNotice)
       }
       recordGeo(sessionId, payload)
       // A refused or failed call pointed nowhere.
@@ -1043,10 +1263,11 @@ export function install(rt) {
     }
   })
 
-  // Leases follow the holder's turn, and a Session's app records go with it.
-  ctx.on('session/event', (session, event) => {
+  // App selection survives turns, but leases and temporary operation grants do not.
+  ctx.on('session/event', function computerTurnEnded(session, event) {
     if (event?.type !== 'turn/end') return
     const sessionId = session?.id
+    clearOperationApprovals(entry => entry.sessionId === sessionId)
     leases.endSession(sessionId)
     const botId = rt.selfOf(sessionId)
     if (botId !== undefined) settleControl(botId)
@@ -1062,17 +1283,20 @@ export function install(rt) {
     outcome,
     message: outcome === 'skipped'
       ? 'The user skipped this step and took the computer back. Do not retry it. Do what you can without it, or tell the user you cannot.'
-      : 'The user finished this step and gave the computer back. Look at the app again before you go on.',
+      : outcome === 'returned' ? HANDBACK_TEXT
+        : 'The user finished this step and gave the computer back. Look at the app again before you go on.',
   })
   const answerHold = async (botId, outcome) => {
     const hold = holds.get(botId)
     if (hold === undefined) return false
     holds.delete(botId)
-    controlOf(botId).waitingFor = undefined
+    const ctl = controlOf(botId)
+    const { state: previousState, waitingFor } = ctl
+    if (ctl.state === 'user') ctl.state = 'idle'
+    ctl.waitingFor = undefined
     settleControl(botId)
     rt.inboxChanged?.()
-    if (outcome === 'takeover') return true
-    const settled = outcome === 'done' ? 'done' : 'skipped'
+    const settled = outcome === 'skip' ? 'skipped' : outcome
     try {
       const sessionId = rt.chatOf(botId)
       await rt.ensureCapabilities?.(sessionId)
@@ -1083,14 +1307,19 @@ export function install(rt) {
       }))
       await ctx.sessions.flush(agent.session)
     } catch (error) {
-      holds.set(botId, hold)
-      rt.inboxChanged?.()
+      if (!holds.has(botId)) {
+        holds.set(botId, hold)
+        ctl.state = previousState
+        ctl.waitingFor = waitingFor
+        rt.inboxChanged?.()
+      }
       throw error
     }
     return true
   }
   const takeOver = async (botId) => {
     abortCalls(botId)
+    clearOperationApprovals(entry => entry.botId === botId)
     leases.releaseBot(botId)
     const ctl = controlOf(botId)
     ctl.state = 'user'
@@ -1111,6 +1340,7 @@ export function install(rt) {
     return true
   }
   const handBack = async (botId) => {
+    if (holds.get(botId)?.fromBot === true) return answerHold(botId, 'returned')
     holds.delete(botId)
     const ctl = controlOf(botId)
     ctl.state = 'idle'
@@ -1177,7 +1407,8 @@ export function install(rt) {
       const level = levelOf(bot)
       return [
         '## Using the computer',
-        `- Your level: ${LEVEL_LABEL[level]}.${level === 'view' ? ' You may only look: list apps and windows, read their state, take screenshots.' : level === 'background' ? ' You may read apps and operate them in the background without bringing them to the front.' : ' You may read apps, operate them in the background, and bring them to the front.'}`,
+        `- Your default access: ${LEVEL_LABEL[level]}. The user can authorize a higher level for a specific app.`,
+        '- Use background operations when available. If a necessary action on a selected app needs more access, call the tool: DS Bot will ask the user and resume the call when they approve. If they deny it, continue within the access you have. Use computer_handoff only for a step that needs the user to act.',
         '- One Bot per app at a time. If a call is refused because another Bot uses that app or the foreground, wait and try later.',
         '- After every action, look at the app again before the next one: a dispatched click or keystroke is not proof it landed. Never repeat an action without re-observing first.',
         ...(process.platform === 'win32' && level !== 'view' ? WINDOWS_INPUT_NOTES : []),
@@ -1219,6 +1450,7 @@ export function install(rt) {
     bot.computer ??= {}
     if (level === 'background') delete bot.computer.level
     else bot.computer.level = level
+    clearOperationApprovals(entry => entry.botId === botId)
     await rt.save()
     if (level === 'off') {
       abortCalls(bot.id)
@@ -1234,7 +1466,9 @@ export function install(rt) {
     if (readOnly !== undefined) throw new Error(readOnly)
     const bot = rt.botOf(botId)
     if (bot === undefined) throw new Error('Unknown Bot')
-    const grant = grantsOf(bot)[appKey]
+    const rawApps = bot.computer?.apps
+    const grant = rawApps !== null && typeof rawApps === 'object' && Object.hasOwn(rawApps, appKey) ? rawApps[appKey] : undefined
+    clearOperationApprovals(entry => entry.botId === botId && entry.appKey === appKey)
     if (grant !== undefined) {
       delete bot.computer.apps[appKey]
       if (Object.keys(bot.computer.apps).length === 0) delete bot.computer.apps
@@ -1248,20 +1482,36 @@ export function install(rt) {
     // the provider's decision too or the Bot keeps using the app. Other Bots'
     // grants are unaffected: their next getApp is answered by DS Bot again.
     const access = service('cuaAccess')
-    const recorded = [...sessionApps.values()].flatMap(map => [...map.values()])
-      .find(app => app.key === appKey || app.id === appKey || normName(app.name) === normName(grant?.name ?? appKey))
-    const wanted = normName(grant?.name ?? recorded?.name ?? appKey)
+    const grantId = nonEmpty(grant?.id)
+    const grantPath = nonEmpty(grant?.path) ?? nonEmpty(grant?.executablePath)
+    const wanted = normName(grant?.name ?? appKey)
+    const matchesApp = (app) => {
+      if (app.key === appKey) return true
+      if (app.id !== undefined && (app.id === appKey || (grantId !== undefined && app.id === grantId))) return true
+      if (app.path !== undefined && (app.path === appKey || (grantPath !== undefined && app.path === grantPath))) return true
+      if (grantId === undefined && grantPath === undefined && !hasStableIdentity(app) && wanted !== '' && normName(app.name) === wanted) return true
+      return false
+    }
+    const recorded = [...sessionApps.values()].flatMap(map => [...map.values()]).find(matchesApp)
     const aliases = new Set([appKey])
+    if (grantId !== undefined) aliases.add(grantId)
+    if (grantPath !== undefined) aliases.add(grantPath)
     for (const map of sessionApps.values()) {
       for (const [key, app] of map) {
-        if (app.key === appKey || app.id === appKey || normName(app.name) === wanted) aliases.add(key)
+        if (matchesApp(app)) {
+          aliases.add(key)
+          if (typeof app.key === 'string' && app.key !== '') aliases.add(app.key)
+        }
       }
     }
+    clearOperationApprovals(entry => entry.botId === botId && aliases.has(entry.appKey))
     // A "This time" must not outlive the revoke, in any of this Bot's Sessions.
     for (const [key, decisions] of sessionDecisions) {
       if (!key.startsWith(`${botId}:`)) continue
       for (const entry of [...decisions.keys()]) {
-        if (aliases.has(entry) || normName(entry) === wanted) decisions.delete(entry)
+        if (aliases.has(entry) || (grantId === undefined && grantPath === undefined && wanted !== '' && normName(entry) === wanted)) {
+          decisions.delete(entry)
+        }
       }
     }
     // A revoked app keeps no recorded cua handles in this Bot's Sessions: the
@@ -1279,13 +1529,16 @@ export function install(rt) {
     // revoked directly; and its per-agent session grants cannot be addressed at
     // all — the guard above is what enforces a revoke. What applications() can
     // reach is the provider's saved/session-wide decision records, matched by
-    // executable path (or by name when the record carries no path).
+    // executable path (or by id/name when no path is available).
     if (access !== undefined && typeof access.applications === 'function' && typeof access.revoke === 'function') {
       try {
         const state = await access.applications()
-        const wantedPath = grant?.path ?? recorded?.path
+        const wantedPath = grantPath ?? nonEmpty(recorded?.path)
+        const wantedName = normName(grant?.name ?? recorded?.name ?? appKey)
         for (const entry of [...(state?.allowedApps ?? []), ...(state?.blockedApps ?? [])]) {
-          const match = wantedPath !== undefined ? entry.executablePath === wantedPath : normName(entry.name) === wanted
+          const match = wantedPath !== undefined
+            ? entry.executablePath === wantedPath
+            : (grantId !== undefined ? entry.id === grantId : wantedName !== '' && normName(entry.name) === wantedName)
           if (match && typeof entry.id === 'string') await access.revoke(entry.id).catch(() => {})
         }
       } catch (error) { rt.warn('ds-bot: revoking %s in the provider failed: %s', wanted, error) }
@@ -1294,6 +1547,7 @@ export function install(rt) {
   }
   const stopBot = async (botId) => {
     abortCalls(botId)
+    clearOperationApprovals(entry => entry.botId === botId)
     leases.releaseBot(botId)
     const ctl = controlOf(botId)
     if (ctl.state !== 'user') ctl.state = 'idle'
@@ -1408,10 +1662,12 @@ export function install(rt) {
         return { dataUrl: `data:${mime};base64,${Buffer.concat(chunks).toString('base64')}` }
       }
       case 'app-answer':
-        return answerAppAccess(body.id, body.answer)
+        return answerAppAccess(body.id, body.answer, body.operation)
       case 'hold-answer': {
-        const outcome = ['done', 'skip', 'takeover'].includes(body.outcome) ? body.outcome : 'done'
+        const outcome = ['done', 'returned', 'skip', 'takeover'].includes(body.outcome) ? body.outcome : 'done'
         const botId = String(body.botId ?? '')
+        const hold = holds.get(botId)
+        if (typeof body.callId === 'string' && body.callId !== (hold?.callId ?? hold?.id)) return false
         if (outcome === 'takeover') {
           if (!rt.botOf(botId)) throw new Error('Unknown Bot')
           return takeOver(botId)
@@ -1438,11 +1694,12 @@ export function install(rt) {
       ...(entry.lastShot !== undefined ? { lastShot: entry.lastShot } : {}),
       steps: entry.steps,
     }])),
-    leases: leases.entries().map(entry => ({ ...entry, appName: appNameOf(entry.appKey) })),
+    leases: leases.entries().map(entry => ({ ...entry, appName: entry.kind === 'foreground' ? null : appNameOf(entry.appKey) })),
     cursors: [...cursors.values()],
     asks: Object.fromEntries([...pendingAsks.values()].map(ask => [ask.id, {
       id: ask.id,
       botId: ask.botId, sessionId: ask.sessionId, appName: ask.appName, at: ask.at,
+      ...(ask.operation !== undefined ? { operation: ask.operation, canAlways: ask.canAlways } : {}),
       ...(ask.roomId !== undefined ? { roomId: ask.roomId } : {}),
       ...(ask.icon !== undefined ? { icon: ask.icon } : {}),
       ...(ask.callId !== undefined ? { callId: ask.callId } : {}),
@@ -1459,6 +1716,7 @@ export function install(rt) {
   const baseCancel = rt.cancelApprovals
   rt.cancelApprovals = (sessionId) => {
     baseCancel?.(sessionId)
+    clearOperationApprovals(entry => entry.sessionId === sessionId)
     for (const ask of [...pendingAsks.values()]) {
       if (ask.sessionId === sessionId) ask.resolve('deny')
     }
@@ -1467,6 +1725,7 @@ export function install(rt) {
   const offBotDelete = typeof rt.onBotDelete === 'function'
     ? rt.onBotDelete((botId) => {
       abortCalls(botId)
+      clearOperationApprovals(entry => entry.botId === botId)
       leases.releaseBot(botId)
       for (const ask of pendingAsks.values()) if (ask.botId === botId) ask.resolve('deny')
       control.delete(botId)
@@ -1492,6 +1751,7 @@ export function install(rt) {
     rt.closeComputerWaiters()
     for (const { resolve } of pendingAsks.values()) resolve('deny')
     pendingAsks.clear()
+    pendingNotices.clear()
     for (const { abort } of inFlight.values()) abort.abort(new Error('DS Bot stopped'))
     for (const held of applied.values()) liftHeld(held)
     applied.clear()
