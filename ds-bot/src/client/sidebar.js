@@ -611,7 +611,11 @@ export function TeamSidebar(props) {
   const wideContent = shown !== 'rail'
   const updated = useSessions(list => {
     const stamps = {}
-    for (const id of list.ids) stamps[id] = list.byId[id]?.updatedAt ?? 0
+    // Opening a chat creates a Session row before it has an activity time.
+    for (const id of list.ids) {
+      const at = list.byId[id]?.updatedAt
+      if (Number.isFinite(at) && at > 0) stamps[id] = at
+    }
     return JSON.stringify(stamps)
   })
   const order = useMemo(() => {
