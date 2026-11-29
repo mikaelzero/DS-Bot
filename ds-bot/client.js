@@ -62581,7 +62581,8 @@ function visibleSidebarTargets(roster, sessionsById = {}, activeId = null, secti
   if (!roster) return [];
   const stamps = {};
   for (const [id, entry] of Object.entries(sessionsById ?? {})) {
-    stamps[id] = entry?.updatedAt ?? 0;
+    const at2 = entry?.updatedAt;
+    if (Number.isFinite(at2) && at2 > 0) stamps[id] = at2;
   }
   const stampOf2 = (item, kind) => {
     if (kind === "agent") {

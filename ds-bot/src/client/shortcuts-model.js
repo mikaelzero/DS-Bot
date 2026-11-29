@@ -603,7 +603,8 @@ export function visibleSidebarTargets(roster, sessionsById = {}, activeId = null
   if (!roster) return []
   const stamps = {}
   for (const [id, entry] of Object.entries(sessionsById ?? {})) {
-    stamps[id] = entry?.updatedAt ?? 0
+    const at = entry?.updatedAt
+    if (Number.isFinite(at) && at > 0) stamps[id] = at
   }
   const stampOf = (item, kind) => {
     if (kind === 'agent') {
