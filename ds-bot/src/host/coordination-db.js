@@ -3105,6 +3105,9 @@ export function openCoordinationDb({
         if (!wId) continue
         const targetWork = stmt.getWork.get(wId)
         if (!targetWork || TERMINAL_WORK_STATUSES.has(targetWork.status)) continue
+        if (targetWork.kind === 'foreground' && record.trigger === undefined && Number.isInteger(record.turn)) {
+          noteForegroundTurn(targetWork.bot_id, sessionId, record.turn)
+        }
         // Record interrupted turn metadata for DSH D2 reconciliation instead of synthesizing
         // a fake inbox request or an unanswerable orphan approval wait (memory pending approvals
         // do not survive restart, so leaving an open required approval wait would deadlock the work).
@@ -3292,6 +3295,21 @@ export function openCoordinationDb({
     ensureOpen()
     return mapWork(stmt.getForegroundWork.get(botId))
   }
+  function noteForegroundTurn(botId, sessionId, turn, { ended = false } = {}) {
+    ensureWritable()
+    const row = stmt.getForegroundWork.get(botId)
+    if (!row) return
+    const meta = fromJson(row.meta_json) ?? {}
+    const current = meta.directTurn
+    if (ended) {
+      if (!current || current.sessionId !== sessionId || current.turn > turn) return
+      delete meta.directTurn
+    } else {
+      if (current?.sessionId === sessionId && current.turn >= turn) return
+      meta.directTurn = { sessionId, turn }
+    }
+    db.prepare('UPDATE works SET meta_json = ? WHERE work_id = ?').run(toJson(meta), row.work_id)
+  }
   function getWorkBySessionId(sessionId) {
     ensureOpen()
     return mapWork(stmt.getWorkBySession.get(sessionId))
@@ -3427,6 +3445,7 @@ export function openCoordinationDb({
     getWorkByApiRunId,
     getWorkByApiIdempotencyKey,
     getForegroundWork,
+    noteForegroundTurn,
     getWorkBySessionId,
     getWorkByLogicalAddress,
     listInterruptedWorks,
