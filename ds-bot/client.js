@@ -23547,7 +23547,7 @@ function teamActions({ call: call2, after, partFor, roster, ui, live, cards, hel
     roomProgress: (roomId) => call2("room-progress", { roomId }).catch(() => []),
     groupRows: (roomId, from, to, anchor) => call2("group-rows", { roomId, from, ...to === void 0 ? {} : { to }, ...anchor === void 0 ? {} : { anchor } }).catch(() => null),
     groupRelayReplies: (sessionId, preview) => call2("group-relay-replies", { sessionId, preview }).catch(() => null),
-    earlier: (sessionId, cursor) => call2("earlier", { sessionId, cursor: cursor ?? null }),
+    earlier: (sessionId, cursor, deliverables = false) => call2("earlier", { sessionId, cursor: cursor ?? null, ...deliverables ? { deliverables: true } : {} }),
     // Hours come back in this browser's time zone, so days start at local midnight.
     usage: () => call2("usage", { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     // The details panel's status line: turns, speed, cache hits and context for one Bot.
@@ -45662,7 +45662,7 @@ function earlierItems(pages, { cursor, loading } = {}) {
   }
   return { items, hasContent: items.some((item) => item.kind !== "divider") };
 }
-function EarlierParts({ sessionId, roster, actions, openFile, renderUserText }) {
+function EarlierParts({ sessionId, roster, actions, openFile, renderUserText, renderDeliverables }) {
   const [view, setView] = (0, import_react39.useState)({ pages: [], cursor: void 0, loading: true, failed: false, startedAt: null });
   const top = (0, import_react39.useRef)(null);
   const busy = (0, import_react39.useRef)(false);
@@ -45676,7 +45676,7 @@ function EarlierParts({ sessionId, roster, actions, openFile, renderUserText }) 
     const partIndex = partIndexOf(owner, sessionId, cursor);
     busy.current = true;
     setView((current2) => ({ ...current2, loading: true, failed: false }));
-    actions.earlier(sessionId, cursor).then((page) => {
+    actions.earlier(sessionId, cursor, typeof renderDeliverables === "function").then((page) => {
       if (mine !== generation.current) return;
       busy.current = false;
       const scroller = top.current && scrollParent(top.current);
@@ -45731,11 +45731,11 @@ function EarlierParts({ sessionId, roster, actions, openFile, renderUserText }) 
       { ref: top, className: "bt-earlier-top" },
       view.loading ? (0, import_react39.createElement)(Shimmer, null, t("Loading earlier messages…")) : view.failed ? (0, import_react39.createElement)("button", { type: "button", className: "bt-soft", onClick: () => load(view.cursor) }, t("Couldn’t load earlier messages · Retry")) : view.cursor ? (0, import_react39.createElement)("button", { type: "button", className: "bt-soft", onClick: () => load(view.cursor) }, t("Load earlier")) : null
     ),
-    (0, import_react39.createElement)(ChatRows, { items, sessionId, roster, actions, openFile, onBtwDelete: removeBtw, renderUserText }),
+    (0, import_react39.createElement)(ChatRows, { items, sessionId, roster, actions, openFile, onBtwDelete: removeBtw, renderUserText, renderDeliverables }),
     hasContent ? (0, import_react39.createElement)(PartLine, { time: view.startedAt }) : null
   );
 }
-function ChatRows({ items, sessionId, roster, actions, useUi, clock: clock5 = false, openFile, onBtwDelete, renderUserAttachments, renderUserText }) {
+function ChatRows({ items, sessionId, roster, actions, useUi, clock: clock5 = false, openFile, onBtwDelete, renderUserAttachments, renderUserText, renderDeliverables }) {
   const selfId = roster.byId[sessionId]?.id;
   const rows2 = [];
   for (const item of items) {
@@ -45750,7 +45750,7 @@ function ChatRows({ items, sessionId, roster, actions, useUi, clock: clock5 = fa
   let before;
   return rows2.flatMap((row, index) => {
     const key = rows2.length - index;
-    const shown = chatRow(row, key, { sessionId, selfId, roster, actions, useUi, openFile, onBtwDelete, renderUserAttachments, renderUserText });
+    const shown = row.kind === "deliverables" ? (0, import_react39.createElement)(import_react39.Fragment, { key }, renderDeliverables?.(row)) : chatRow(row, key, { sessionId, selfId, roster, actions, useUi, openFile, onBtwDelete, renderUserAttachments, renderUserText });
     if (row.kind === "divider") {
       before = void 0;
       return [shown];
