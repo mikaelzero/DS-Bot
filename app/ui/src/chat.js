@@ -163,6 +163,28 @@ function hasFileDrag(dataTransfer) {
   return Array.from(types).includes('Files')
 }
 
+function droppedItems(transfer, pathForFile) {
+  const files = Array.from(transfer.files ?? [])
+  const entries = Array.from(transfer.items ?? []).filter(item => item.kind === 'file')
+  const directories = entries.map(item => item.webkitGetAsEntry?.()?.isDirectory === true)
+  if (!directories.includes(true)) return { files, paths: [], missingPath: false }
+
+  const attachments = []
+  const paths = []
+  let missingPath = false
+  for (const [index, item] of entries.entries()) {
+    const file = item.getAsFile() ?? (entries.length === files.length ? files[index] : undefined)
+    if (directories[index]) {
+      const path = file && pathForFile?.(file)
+      if (path) paths.push(path)
+      else missingPath = true
+    } else if (file) {
+      attachments.push(file)
+    }
+  }
+  return { files: attachments, paths, missingPath }
+}
+
 function revokeEntryUrls(entry) {
   if (entry?.settled !== true || entry.revoked === true) return
   entry.revoked = true
@@ -509,7 +531,7 @@ function AgentComposerPlus({ disabled, fileInput, actions }) {
     canTerminal ? h('button', { type: 'button', role: 'menuitem', onClick: openTerminal }, h(TerminalIcon), h('span', { className: 'bt-menu-label' }, t('Terminal'))) : null), document.body) : null)
 }
 
-function Composer({ sessionId, placeholder, disabled, running, onSend, onStop, addFilesRef, withdrawRef, actions, feed, useUi, useRoster, useWork, useSessions, useSessionQueues, useRescuedDrafts }) {
+function Composer({ sessionId, bot, placeholder, disabled, running, onSend, onStop, dropRef, withdrawRef, actions, feed, useUi, useRoster, useWork, useSessions, useSessionQueues, useRescuedDrafts }) {
   const roster = useRoster(value => value)
   const sessions = (useSessions ?? NO_SESSIONS_HOOK)(value => value)
   const sessionQueue = (useSessionQueues ?? NO_OBJ_HOOK)(map => map?.[sessionId] ?? EMPTY_LIST)
@@ -531,6 +553,9 @@ function Composer({ sessionId, placeholder, disabled, running, onSend, onStop, a
   const lastEscAt = useRef(0)
   useEffect(() => { lastEscAt.current = 0 }, [sessionId, running])
   const [error, setError] = useState(null)
+  const [foldersToGrant, setFoldersToGrant] = useState(EMPTY_LIST)
+  const [grantingFolders, setGrantingFolders] = useState(false)
+  const [folderGrantError, setFolderGrantError] = useState(null)
   const [commandNotice, setCommandNotice] = useState(null)
   const classicControlsRef = useRef(classicControls)
   classicControlsRef.current = classicControls
@@ -839,7 +864,48 @@ function Composer({ sessionId, placeholder, disabled, running, onSend, onStop, a
     }
   }, [disabled, buildAttachmentEntries])
 
-  if (addFilesRef) addFilesRef.current = addFiles
+  const insertFolderPaths = (paths) => {
+    if (paths.length === 0) return
+    const refs = paths.map(path => {
+      const folder = /[\\/]$/.test(path) ? path : path + '/'
+      return folder.includes('"') || folder.includes('\n') ? path : `@"${folder}"`
+    })
+    inputActions.insertText((textRef.current && !textRef.current.endsWith('\n') ? '\n' : '') + refs.join('\n') + '\n')
+  }
+
+  if (dropRef) dropRef.current = async (transfer) => {
+    const { files, paths, missingPath } = droppedItems(transfer, globalThis.dsBotApp?.pathForDroppedFile)
+    addFiles(files)
+    if (missingPath) setError(t('Could not get the folder path'))
+    if (paths.length === 0) return
+    if (!missingPath && files.length === 0) setError(null)
+    try {
+      const { folders, needsGrant } = await actions.droppedFolders(paths, bot?.id)
+      if (!mountedRef.current) return
+      insertFolderPaths(folders.filter(path => !needsGrant.includes(path)))
+      if (needsGrant.length > 0) {
+        setFolderGrantError(null)
+        setFoldersToGrant(current => [...new Set([...current, ...needsGrant])])
+      }
+    } catch (err) {
+      if (mountedRef.current) setError(err.message)
+    }
+  }
+
+  const grantDroppedFolders = async () => {
+    setGrantingFolders(true)
+    setFolderGrantError(null)
+    try {
+      const { folders } = await actions.droppedFolders(foldersToGrant, bot.id, true)
+      if (!mountedRef.current) return
+      setFoldersToGrant(current => current.filter(path => !foldersToGrant.includes(path)))
+      insertFolderPaths(folders)
+    } catch (err) {
+      if (mountedRef.current) setFolderGrantError(err.message)
+    } finally {
+      if (mountedRef.current) setGrantingFolders(false)
+    }
+  }
 
   const removeAttachment = useCallback((id) => {
     draftEditSeqRef.current += 1
@@ -1425,6 +1491,17 @@ function Composer({ sessionId, placeholder, disabled, running, onSend, onStop, a
       onRestore: restoreFailedSend,
       onDismiss: entry => removeFailedSend(entry.id, { revoke: true }),
     }),
+    bot && foldersToGrant.length > 0 ? h('section', {
+      className: 'dsb-approval',
+      'aria-label': t('Add to working folders'),
+      'aria-busy': grantingFolders || undefined,
+    },
+    h('span', { className: 'dsb-approval-title', role: 'status' }, t('Allow {name} to edit files here?', { name: bot.name })),
+    h('pre', { className: 'dsb-approval-code' }, foldersToGrant.join('\n')),
+    folderGrantError ? h('p', { className: 'dsb-approval-error', role: 'alert' }, folderGrantError) : null,
+    h('div', { className: 'dsb-approval-foot' },
+      h('button', { type: 'button', className: 'bt-q-btn', disabled: grantingFolders, onClick: () => setFoldersToGrant(EMPTY_LIST) }, t('Cancel')),
+      h('button', { type: 'button', className: 'bt-q-submit', disabled: disabled || grantingFolders, onClick: () => void grantDroppedFolders() }, t('Add to working folders')))) : null,
     error ? h('p', { className: 'dsb-composer-error', role: 'alert' }, error) : null,
     !error && commandNotice ? h('div', { className: 'dsb-composer-notice', role: 'status' },
       h('span', { className: 'dsb-composer-notice-text' }, commandNotice),
@@ -1504,7 +1581,7 @@ export function Chat({ sessionId, team, registry, classic = false }) {
   const [subagentStack, setSubagentStack] = useState([])
   const sendGen = useRef(0)
   const dragDepth = useRef(0)
-  const addFilesRef = useRef(undefined)
+  const dropRef = useRef(undefined)
   const withdrawRef = useRef(undefined)
   const pendingRef = useRef(undefined)
   pendingRef.current = pending
@@ -1748,13 +1825,13 @@ export function Chat({ sessionId, team, registry, classic = false }) {
   }, [queuedRows, clearPendingUsers])
 
   const onDragEnter = (event) => {
-    if (locked || !hasFileDrag(event.dataTransfer)) return
+    if (locked || viewingSubagent || !hasFileDrag(event.dataTransfer)) return
     event.preventDefault()
     dragDepth.current += 1
     setDragging(true)
   }
   const onDragOver = (event) => {
-    if (locked || !hasFileDrag(event.dataTransfer)) return
+    if (locked || viewingSubagent || !hasFileDrag(event.dataTransfer)) return
     event.preventDefault()
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
   }
@@ -1767,9 +1844,9 @@ export function Chat({ sessionId, team, registry, classic = false }) {
   const onDrop = (event) => {
     dragDepth.current = 0
     setDragging(false)
-    if (locked || !event.dataTransfer?.files?.length) return
+    if (locked || viewingSubagent || !(event.dataTransfer?.files?.length || hasFileDrag(event.dataTransfer))) return
     event.preventDefault()
-    addFilesRef.current?.(event.dataTransfer.files)
+    void dropRef.current?.(event.dataTransfer)
   }
 
   const renderRoomUserAttachments = useCallback((row) => {
@@ -1844,7 +1921,7 @@ export function Chat({ sessionId, team, registry, classic = false }) {
     onDrop,
   },
   dragging ? h('div', { className: 'dsb-dropzone', 'aria-hidden': true },
-    h('div', { className: 'dsb-dropzone-card' }, t('Drop files to attach'))) : null,
+    h('div', { className: 'dsb-dropzone-card' }, globalThis.dsBotApp?.pathForDroppedFile ? t('Drop files or folders') : t('Drop files to attach'))) : null,
   viewingSubagent ? h(SubagentLineageBar, {
     stack: subagentStack,
     rootLabel: name || t('Parent session'),
@@ -1920,12 +1997,13 @@ export function Chat({ sessionId, team, registry, classic = false }) {
       ? h(SubagentReadOnlyBar, { onBack: popSubagent })
       : h(Composer, {
         sessionId: activeSessionId,
+        bot,
         disabled: locked,
         running,
         placeholder: waiting ? t('Pick a model and {name} can start.', { name }) : name ? t('Message {name}', { name }) : t('Message'),
         onSend: send,
         onStop,
-        addFilesRef,
+        dropRef,
         withdrawRef,
         actions,
         feed,
