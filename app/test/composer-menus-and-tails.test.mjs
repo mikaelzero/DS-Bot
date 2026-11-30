@@ -617,7 +617,7 @@ test('extractTurnFacts, turn-tail BtwTurnTail/LearningTurnTail, deliverables Sav
   }
 })
 
-test('Bot deliverables preview images by their original indexes and keep Save when an image is missing', async () => {
+test('Bot deliverables show Save in the image viewer and keep file cards for failed previews', async () => {
   const calls = []
   const formerCall = sandbox.__testCall
   sandbox.__testCall = async (endpoint, body) => {
@@ -648,7 +648,7 @@ test('Bot deliverables preview images by their original indexes and keep Save wh
   try {
     inst.render()
     await tick()
-    const tree = inst.render()
+    let tree = inst.render()
     assert.deepEqual(calls.filter(call => call.index === 1), [
       { sessionId: 'bot-part', seq: 2, index: 1, offset: 0 },
       { sessionId: 'bot-part', seq: 2, index: 1, offset: 3, version: 'one' },
@@ -659,11 +659,23 @@ test('Bot deliverables preview images by their original indexes and keep Save wh
     src = preview.props.src
     assert.equal(await (await fetch(src)).text(), 'abcdef')
     assert.equal(all(tree, node => node.type === 'button' && textOf(node) === 'Save').length, 3)
+    preview.props.onLoad()
+    tree = inst.render()
+    assert.equal(all(tree, node => node.type === 'button' && textOf(node) === 'Save').length, 2)
+    assert.doesNotMatch(textOf(tree), /shot\.PNG/)
     assert.match(textOf(tree), /missing\.png/)
     const [zoom] = all(tree, node => node.type === 'button' && node.props.className?.includes('dsb-delivered-image'))
+    assert.equal(zoom.props.hidden, false)
     zoom.props.onClick()
     const [lightbox] = all(inst.render(), node => node.props?.role === 'dialog')
     assert.equal(lightbox.props['aria-label'], 'shot.PNG')
+    const [save] = all(lightbox, node => node.type === 'a' && textOf(node) === 'Save')
+    assert.equal(save.props.download, 'shot.PNG')
+    assert.equal(save.props.href, src)
+    preview.props.onError()
+    tree = inst.render()
+    assert.equal(all(tree, node => node.type === 'button' && textOf(node) === 'Save').length, 3)
+    assert.match(textOf(tree), /shot\.PNG/)
   } finally {
     inst.unmount()
     sandbox.__testCall = formerCall

@@ -10,6 +10,7 @@ const MAX_PREVIEW_BYTES = 16 * 1024 * 1024
 
 export function DeliveredImage({ card, actionUrl, name, description }) {
   const [src, setSrc] = useState(null)
+  const [loadedSrc, setLoadedSrc] = useState(null)
   const [zoomed, setZoomed] = useState(false)
   const ref = useRef(null)
 
@@ -52,15 +53,21 @@ export function DeliveredImage({ card, actionUrl, name, description }) {
     }
   }, [actionUrl])
 
+  const ready = src !== null && loadedSrc === src
   return h('div', { ref },
     src ? h(Fragment, null,
       h('button', {
         type: 'button',
         className: 'dsb-timg-btn dsb-delivered-image',
+        hidden: !ready,
         title: t('Click to enlarge'),
         'aria-label': `${name} · ${t('Click to enlarge')}`,
         onClick: () => setZoomed(true),
-      }, h('img', { className: 'dsb-timg', src, alt: name, decoding: 'async', onError: () => setSrc(null) })),
-      h(ImageLightbox, { open: zoomed, src, alt: name, caption: description, onClose: () => setZoomed(false) })) : null,
-    card)
+      }, h('img', {
+        className: 'dsb-timg', src, alt: name, decoding: 'async',
+        onLoad: () => setLoadedSrc(src),
+        onError: () => { setSrc(null); setZoomed(false) },
+      })),
+      h(ImageLightbox, { open: ready && zoomed, src, alt: name, caption: description, downloadName: name, onClose: () => setZoomed(false) })) : null,
+    ready ? null : card)
 }
