@@ -63,11 +63,10 @@ const sandbox = {
 runInNewContext(outputFiles[0].text, sandbox)
 const { SHELL_CSS, botOwnCss, DSH_SHELL_CSS, SIDEBAR_CSS, TeamSidebar, SidebarShortcuts, dshCollapsed, installFrameWatch, sidebarTrackWidth, chatRoom } = module.exports
 
-function navigationSidebar(wide, { leftDrawer = false } = {}) {
+function navigationSidebar(wide, { leftDrawer = false, room = { id: 'room', name: 'Team', members: [], createdAt: 2 } } = {}) {
   const calls = []
   const refs = []
   const bot = { id: 'writer', name: 'Writer', createdAt: 1 }
-  const room = { id: 'room', name: 'Team', members: [], createdAt: 2 }
   const agent = { id: 'agent', sessions: ['session'], createdAt: 3 }
   const roster = { bots: [bot], rooms: [room], agents: [agent], byId: { writer: bot }, ready: true }
   const actions = Object.fromEntries(['openSession', 'openAgent', 'openAgentSession', 'newAgentSession'].map(name => [name, id => { calls.push([name, id]); return id }]))
