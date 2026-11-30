@@ -26014,6 +26014,7 @@ var LIVE_ROSTER_FIELDS = [
   { key: "memoryReviews", mode: "json", fallback: {} },
   { key: "plugins", mode: "json", fallback: null },
   { key: "inbox", mode: "json", fallback: null },
+  { key: "botTails", mode: "json", fallback: {} },
   { key: "speech", mode: "boolean", fallback: false },
   { key: "telemetryPrompt", mode: "boolean", fallback: false },
   { key: "releaseNotes", mode: "json", fallback: null }
@@ -37087,6 +37088,13 @@ function installDshAdapter(doc = document) {
 
 // src/client/dsh-primitives.js
 var import_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
+
+// src/client/sidebar-order.js
+var timestamp = (value) => Number.isFinite(value) && value > 0 ? value : 0;
+function sidebarActivityOf(roster, item, kind, stamps) {
+  const at2 = kind === "agent" ? (item.sessions ?? []).reduce((latest, id) => Math.max(latest, timestamp(stamps[id])), 0) : Math.max(timestamp(stamps[currentPart(item)]), timestamp(kind === "bot" ? roster.botTails?.[item.id]?.lastAt : item.lastAt));
+  return at2 || timestamp(item.createdAt);
+}
 
 // src/client/icons.js
 var import_react3 = require("react");
@@ -56213,11 +56221,12 @@ var waitingFor = (roster, waits) => {
   const names = [...(waits?.bots ?? []).map((id) => roster.byId[id]?.name), ...(waits?.rooms ?? []).map((id) => roster.roomsById[id]?.name)].filter(Boolean);
   return names.length === 0 ? "" : t("Waiting for {names}", { names: names.join(t(" and ")) });
 };
-var sameBotRow = (a, b2) => a.bot === b2.bot && a.wide === b2.wide && a.marked === b2.marked && a.actions === b2.actions && a.onDragStart === b2.onDragStart && a.useSessions === b2.useSessions && a.useBotCompletions === b2.useBotCompletions && a.useSessionStatus === b2.useSessionStatus && a.useSessionRetainInfo === b2.useSessionRetainInfo && a.useActivity === b2.useActivity && a.useWork === b2.useWork && a.roster.mainBotId === b2.roster.mainBotId && a.roster.mainBotIds === b2.roster.mainBotIds && a.roster.byId === b2.roster.byId && a.roster.roomsById === b2.roster.roomsById && a.roster.exchangeTurns === b2.roster.exchangeTurns && a.roster.inbox === b2.roster.inbox;
+var sameBotRow = (a, b2) => a.bot === b2.bot && a.wide === b2.wide && a.marked === b2.marked && a.actions === b2.actions && a.onDragStart === b2.onDragStart && a.useSessions === b2.useSessions && a.useBotCompletions === b2.useBotCompletions && a.useSessionStatus === b2.useSessionStatus && a.useSessionRetainInfo === b2.useSessionRetainInfo && a.useActivity === b2.useActivity && a.useWork === b2.useWork && a.roster.mainBotId === b2.roster.mainBotId && a.roster.mainBotIds === b2.roster.mainBotIds && a.roster.byId === b2.roster.byId && a.roster.roomsById === b2.roster.roomsById && a.roster.exchangeTurns === b2.roster.exchangeTurns && a.roster.botTails?.[a.bot.id]?.preview === b2.roster.botTails?.[b2.bot.id]?.preview && a.roster.inbox === b2.roster.inbox;
 var BotRow = memo(function BotRow2({ bot, roster, actions, useSessions, useBotCompletions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, wide, marked: marked2, onDragStart }) {
   const id = bot.id;
   const part = currentPart(bot);
-  const preview = useSessions((list) => previewOf(list, part, roster.exchangeTurns[part]));
+  const livePreview = useSessions((list) => previewOf(list, part, roster.exchangeTurns[part]));
+  const preview = livePreview || roster.botTails?.[id]?.preview;
   const completionUnread = useBotCompletions((unread2) => unread2[part] === true);
   const running = useSessionStatus((map) => map.get(part)?.running === true);
   const active = useSessionRetainInfo(part, (info) => (info?.retainedBy?.mainView ?? 0) > 0);
@@ -56819,10 +56828,9 @@ function TeamSidebar(props) {
   const order = (0, import_react47.useMemo)(() => {
     const stamps = JSON.parse(updated);
     const entries2 = [
-      ...roster.bots.filter((bot) => bot.id !== roster.mainBotId).map((bot) => ({ kind: "bot", item: bot, at: stamps[currentPart(bot)] ?? bot.createdAt })),
-      ...roster.rooms.map((room2) => ({ kind: "room", item: room2, at: stamps[currentPart(room2)] ?? room2.createdAt })),
-      // The Agent sorts by its most recent Session, falling back to when it was added.
-      ...(roster.agents ?? []).map((agent) => ({ kind: "agent", item: agent, at: Math.max(0, ...agent.sessions.map((id) => stamps[id] ?? 0)) || agent.createdAt }))
+      ...roster.bots.filter((bot) => bot.id !== roster.mainBotId).map((bot) => ({ kind: "bot", item: bot, at: sidebarActivityOf(roster, bot, "bot", stamps) })),
+      ...roster.rooms.map((room2) => ({ kind: "room", item: room2, at: sidebarActivityOf(roster, room2, "room", stamps) })),
+      ...(roster.agents ?? []).map((agent) => ({ kind: "agent", item: agent, at: sidebarActivityOf(roster, agent, "agent", stamps) }))
     ];
     return entries2.sort((a, b2) => Number(Boolean(b2.item.pinned)) - Number(Boolean(a.item.pinned)) || b2.at - a.at);
   }, [roster, updated]);
@@ -59528,14 +59536,7 @@ function visibleSidebarTargets(roster, sessionsById = {}, activeId = null, secti
     const at2 = entry?.updatedAt;
     if (Number.isFinite(at2) && at2 > 0) stamps[id] = at2;
   }
-  const stampOf2 = (item, kind) => {
-    if (kind === "agent") {
-      const list = Array.isArray(item.sessions) ? item.sessions : [];
-      return Math.max(0, ...list.map((id) => stamps[id] ?? 0)) || item.createdAt || 0;
-    }
-    const part = currentPart(item);
-    return stamps[part] ?? item.createdAt ?? 0;
-  };
+  const stampOf2 = (item, kind) => sidebarActivityOf(roster, item, kind, stamps);
   const isVisible = (item, kind) => {
     if (kind === "agent") return true;
     if (!item.hidden) return true;
@@ -75395,10 +75396,10 @@ function installSettingsShell(ctx, { face, actions, ui, held }) {
           setEnabled: async (enabled) => {
             const form = scope.configForms.get("ui-settings");
             const previous = form.getSnapshot().value?.enabled;
-            const timestamp = Date.now();
+            const timestamp2 = Date.now();
             await scope.configForms.developerTools.setEnabled(enabled);
             if (previous !== void 0 && previous !== enabled && form.getSnapshot().value?.enabled === enabled) {
-              callServiceMethod(ctx, "productAnalytics", "track", "code_work_view_toggle", { is_enabled: enabled }, timestamp);
+              callServiceMethod(ctx, "productAnalytics", "track", "code_work_view_toggle", { is_enabled: enabled }, timestamp2);
             }
           }
         })

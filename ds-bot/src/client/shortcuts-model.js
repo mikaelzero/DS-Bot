@@ -1,6 +1,7 @@
 import { isImeComposing } from './enter-key.js'
 import { sectionCollapsed } from './sources.js'
 import { currentPart } from './text.js'
+import { sidebarActivityOf } from './sidebar-order.js'
 
 const STORAGE_KEY = 'ds-bot.shortcuts.v1'
 
@@ -739,14 +740,7 @@ export function visibleSidebarTargets(roster, sessionsById = {}, activeId = null
     const at = entry?.updatedAt
     if (Number.isFinite(at) && at > 0) stamps[id] = at
   }
-  const stampOf = (item, kind) => {
-    if (kind === 'agent') {
-      const list = Array.isArray(item.sessions) ? item.sessions : []
-      return Math.max(0, ...list.map(id => stamps[id] ?? 0)) || item.createdAt || 0
-    }
-    const part = currentPart(item)
-    return stamps[part] ?? item.createdAt ?? 0
-  }
+  const stampOf = (item, kind) => sidebarActivityOf(roster, item, kind, stamps)
   const isVisible = (item, kind) => {
     if (kind === 'agent') return true
     if (!item.hidden) return true
