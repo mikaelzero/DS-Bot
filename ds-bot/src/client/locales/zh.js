@@ -1,6 +1,11 @@
 // Simplified Chinese (zh) localization for DS Bot client and host messages.
 
 export const ZH = {
+  "Drop files or folders": "拖入文件或文件夹",
+  "Could not get the folder path": "无法获取文件夹路径",
+  "Allow {name} to edit files here?": "允许 {name} 修改这些位置的文件吗？",
+  "Add to working folders": "添加到工作文件夹",
+  "Could not add the dropped folders": "无法添加拖入的文件夹",
   'Xhigh': '极高',
   'Scan with DS Bot Native on iPhone. To pair in a browser, scan with your camera.': '用 iPhone 上的 DS Bot Native 扫码配对。也可以用系统相机扫码，在浏览器中配对。',
   'Pairs with browser permissions.': '使用浏览器权限配对。',
