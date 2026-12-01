@@ -1566,6 +1566,8 @@ export const ES = {
   'Group chat': 'Chat grupal',
   'Own chat': 'Chat individual',
   'Side chat': 'Chat lateral',
+  'Side chats: {count}': 'Chats laterales: {count}',
+  '{count} answering': '{count} con respuesta en curso',
   'New browser tab': 'Nueva pestaña del navegador',
   Terminal: 'Terminal',
   Files: 'Archivos',
