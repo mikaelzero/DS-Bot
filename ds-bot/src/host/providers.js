@@ -19,6 +19,7 @@ const LISTABLE_PROTOCOLS = new Set([...PROTOCOLS, 'google-generative-ai'])
 const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/anthropic'
 // What an empty capacity field is worth on each adapter family, shown beside the field.
 const PI_AI_DEFAULTS = { contextWindow: 1000000, maxTokens: 128000, input: ['text'] }
+const CUSTOM_CONTEXT_WINDOW = 262144
 const DEEPSEEK_DEFAULTS = { contextWindow: 1000000, maxTokens: 256000, input: ['text'] }
 const MAX_MODELS = 500
 // pi-ai guesses compatibility from the endpoint hostname and treats any unrecognized
@@ -651,6 +652,7 @@ export function install(rt) {
       api: body.api,
       baseURL: checkEndpoint(body.baseURL),
       ...(compat ? { compat: { ...compat } } : {}),
+      defaultContextWindow: CUSTOM_CONTEXT_WINDOW,
       models,
     }
   }
@@ -759,7 +761,7 @@ export function install(rt) {
       displayName: { value: '', placeholder: '' },
       baseURL: { value: '', placeholder: '', env: [] },
       api: { value: '', choices: protocolsOf(section) },
-      models: { user: null, overrides: null, inherited: [], installed: [], served: [], defaults: PI_AI_DEFAULTS, reasoningLevels: reasoningLevelsOf(section), levelsOnly: false, listable: true },
+      models: { user: null, overrides: null, inherited: [], installed: [], served: [], defaults: { ...PI_AI_DEFAULTS, contextWindow: CUSTOM_CONTEXT_WINDOW }, reasoningLevels: reasoningLevelsOf(section), levelsOnly: false, listable: true },
       retry: { ...retryShapeOf(section, ['providers', '_', 'retryPolicy']) ?? retryShapeOf(undefined, []), value: null, inherited: null },
     }
   }

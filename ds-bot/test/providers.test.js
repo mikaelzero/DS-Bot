@@ -156,6 +156,7 @@ test('a custom API goes in with its endpoint, protocol, compatibility switches a
   })
   assert.deepEqual(writes[0], ['llm-pi-ai', [{ op: 'set', path: ['providers', 'relay'], value: {
     displayName: 'My relay', api: 'openai-completions', baseURL: 'https://relay.example/v1', apiKeyEnv: 'RELAY_API_KEY',
+    defaultContextWindow: 262144,
     compat: { supportsDeveloperRole: false, supportsStore: false, maxTokensField: 'max_tokens', requiresReasoningContentOnAssistantMessages: true },
     models: [{ id: 'relay-1', name: 'Relay One', contextWindow: 128000, input: ['text'] }, { id: 'relay-2' }],
   } }]])
@@ -167,6 +168,33 @@ test('a custom API goes in with its endpoint, protocol, compatibility switches a
   assert.deepEqual(writes.at(-1)[1][0].value.compat, { supportsDeveloperRole: false })
   await rt.addProvider({ custom: true, provider: 'anth-gw', api: 'anthropic-messages', baseURL: 'https://anth.example', models: ['m'] })
   assert.equal(writes.at(-1)[1][0].value.compat, undefined)
+})
+
+test('a new custom route defaults to 256K in DSH without rewriting known or existing limits', async t => {
+  const legacy = { api: 'openai-completions', baseURL: 'https://relay.example/v1', models: [{ id: 'unknown-model' }] }
+  const { rt, writes } = dsh({ user: { providers: { legacy } } })
+  assert.equal((await rt.providerDetail(undefined, { custom: true })).models.defaults.contextWindow, 262144)
+  assert.equal((await rt.providerDetail('legacy')).models.defaults.contextWindow, 1000000)
+  await rt.addProvider({
+    custom: true, provider: 'relay', ...legacy,
+    models: [...legacy.models, { id: 'explicit-model', contextWindow: 1000000 }, { id: 'reported-model', contextWindow: 32000 }],
+  })
+  assert.equal((await rt.providerDetail('relay')).models.defaults.contextWindow, 262144)
+  assert.ok(writes.every(([, ops]) => ops.every(op => op.path[1] !== 'legacy' || op.path[2] === 'compat')))
+
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  ctx.plugin(LlmRuntime)
+  ctx.plugin(piAi, { providers: rt.ctx.get('settings').describe().at(-1).value.providers })
+  ctx.provide('credentials', { resolve: async () => ({ value: 'mock-key' }) })
+  ctx.provide('settings', { configure: () => () => {} })
+  ctx.provide('connection', { fetch: { register: () => () => {} } })
+  await new Promise(resolve => setImmediate(resolve))
+  const window = async (route, model) => (await ctx.llm.resolveModelInfo(route, model)).context.contextWindow
+  assert.equal(await window('relay', 'unknown-model'), 262144)
+  assert.equal(await window('relay', 'explicit-model'), 1000000)
+  assert.equal(await window('relay', 'reported-model'), 32000)
+  assert.equal(await window('legacy', 'unknown-model'), 1000000)
 })
 
 test('when DSH advertises google-generative-ai in llm-pi-ai schema, Gemini custom routes and discovery are admitted without OpenAI compat switches', async () => {
