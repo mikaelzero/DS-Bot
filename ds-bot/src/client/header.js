@@ -24,7 +24,10 @@ function sideChatButton(roster, bot, sessionId, expanded, actions) {
   const label = status ? `${total} · ${status}` : total
   return h('button', {
     type: 'button', className: 'bt-soft bt-soft-sm bt-head-side', 'aria-label': label, title: label, 'aria-expanded': expanded,
-    onClick: () => actions.openSideChat(sessionId, target),
+    onClick: () => {
+      if (expanded && !actions.isPanelFolded?.('side')) actions.closePanel()
+      else actions.openSideChat(sessionId, target)
+    },
   }, h(SideIcon), h('span', { className: 'bt-head-side-count', 'aria-hidden': true }, count),
   h('span', { className: 'bt-head-side-label', 'aria-hidden': true }, total),
   status ? h('span', { className: 'bt-head-side-status', 'aria-hidden': true },

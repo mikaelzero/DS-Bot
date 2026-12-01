@@ -31878,6 +31878,7 @@ function teamActions({ call: call2, after, partFor, roster, ui, live, cards, hel
     // A side chat on the panel's own view, opened from the strip, the `···`
     // menus or `/side`. Closing the panel keeps the chats; only a tab's × deletes.
     openSideChat,
+    isPanelFolded: panelFolded,
     // The roster is pulled before the panel opens on a new chat: a view on a chat
     // the roster does not hold yet folds back into details.
     newSideChat: async (sessionId) => {
@@ -75748,7 +75749,10 @@ function sideChatButton(roster, bot, sessionId, expanded, actions) {
       "aria-label": label,
       title: label,
       "aria-expanded": expanded,
-      onClick: () => actions.openSideChat(sessionId, target)
+      onClick: () => {
+        if (expanded && !actions.isPanelFolded?.("side")) actions.closePanel();
+        else actions.openSideChat(sessionId, target);
+      }
     },
     (0, import_react83.createElement)(SideIcon),
     (0, import_react83.createElement)("span", { className: "bt-head-side-count", "aria-hidden": true }, count),

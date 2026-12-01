@@ -59,13 +59,21 @@ test('the Bot header has no right sidebar button', () => {
   assert.equal(sideButton(header({})), null)
 })
 
-test('side chat header counts only this Bot and opens an existing answering or recent chat', () => {
+test('side chat header counts only this Bot and toggles the panel using existing chats', () => {
   const done = { id: 'recent', updatedAt: 30, entries: [{ status: 'done' }] }
   const running = { id: 'running', updatedAt: 20, entries: [{ status: 'answering' }] }
   const older = { id: 'older', updatedAt: 10, entries: [{ status: 'answering' }] }
   const other = { id: 'other', updatedAt: 40, entries: [{ status: 'answering' }] }
   const opens = []
-  const actions = { openSideChat: (...args) => opens.push(args), newSideChat: () => assert.fail('must not create a chat') }
+  const panelChecks = []
+  let closes = 0
+  let folded = false
+  const actions = {
+    openSideChat: (...args) => opens.push(args),
+    closePanel: () => { closes += 1 },
+    isPanelFolded: (view) => { panelChecks.push(view); return folded },
+    newSideChat: () => assert.fail('must not create a chat'),
+  }
   const output = (sessionId, aChats, ui = {}, nav = {}) => {
     const current = {
       ...roster,
@@ -83,7 +91,18 @@ test('side chat header counts only this Bot and opens an existing answering or r
   assert.equal(active.props['aria-expanded'], false)
   active.props.onClick()
   assert.deepEqual(opens, [['a', 'running']])
-  assert.equal(output('old', [older, done, running], { details: 'a', view: 'side' }).props['aria-expanded'], true)
+  const expanded = output('old', [older, done, running], { details: 'a', view: 'side' })
+  assert.equal(expanded.props['aria-expanded'], true)
+  expanded.props.onClick()
+  assert.equal(closes, 1)
+  assert.deepEqual(opens, [['a', 'running']])
+  folded = true
+  expanded.props.onClick()
+  assert.equal(closes, 1)
+  assert.deepEqual(opens, [['a', 'running'], ['old', 'running']])
+  assert.deepEqual(panelChecks, ['side', 'side'])
+  output('a', [older, done, running], { details: 'a', view: 'details' }).props.onClick()
+  assert.deepEqual(opens.at(-1), ['a', 'running'])
   assert.equal(output('old', [older, done, running]).props['aria-label'], active.props['aria-label'])
   assert.equal(output('b', []).props['aria-label'], 'Side chats: 1 · 1 answering')
   for (const status of ['done', 'cancelled', 'failed']) {
