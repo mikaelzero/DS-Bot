@@ -687,6 +687,7 @@ export function apply(ctx) {
       else if (roster.getSnapshot().mainBotId) actions.openSession(roster.getSnapshot().mainBotId)
     },
     restoreAgentSession: (agentId, sessionId) => after(call('agent-restore', { agentId, sessionId })),
+    refreshArchivedSessions: pull,
     renameAgentSession: (agentId, sessionId, title) => after(call('agent-rename', { agentId, sessionId, title })),
     // Removing the Agent archives every Session it owns; one of them may fill the
     // main view, and it must not stay there wearing the Bot surface afterwards.

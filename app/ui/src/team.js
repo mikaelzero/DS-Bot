@@ -699,6 +699,7 @@ export function createTeam() {
       await after(call('agent-restore', { agentId, sessionId }))
       void refreshClassicSessions()
     },
+    refreshArchivedSessions: async () => { await pull(); await refreshClassicSessions() },
     renameAgentSession: async (agentId, sessionId, title) => {
       await after(call('agent-rename', { agentId, sessionId, title }))
       const clean = String(title ?? '').trim()
