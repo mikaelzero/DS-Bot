@@ -1,7 +1,8 @@
-import { createElement as h, Fragment, useEffect, useRef, useState } from 'react'
+import { createElement as h, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { call } from './api.js'
 import { hostText, t } from './i18n.js'
 import { ChevronLeftIcon } from './icons.js'
+import { reducedMotion, SPRING_SLIDE } from './motion.js'
 import { useEscape } from './overlay-hooks.js'
 
 // dsh-session-manager exposes a single-use preview token to authenticated clients.
@@ -35,6 +36,21 @@ export function useArchivedSessionDeletion(sessionId) {
     return () => request.abort()
   }, [sessionId])
   return sessionId !== undefined && checked === sessionId
+}
+
+export function SessionListPage({ depth, enabled = true, children }) {
+  const page = useRef(null)
+  const previous = useRef(depth)
+  useLayoutEffect(() => {
+    const direction = Math.sign(depth - previous.current)
+    previous.current = depth
+    const element = page.current
+    if (!direction || !enabled || reducedMotion() || !element?.animate) return
+    const slide = element.animate([{ translate: `${direction * 14}px` }, { translate: 'none' }], SPRING_SLIDE)
+    const fade = element.animate([{ opacity: 0.45 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' })
+    return () => { slide.cancel(); fade.cancel() }
+  }, [depth, enabled])
+  return h('div', { ref: page, className: 'bt-session-list-page' }, children)
 }
 
 export function SessionListBack({ onBack }) {

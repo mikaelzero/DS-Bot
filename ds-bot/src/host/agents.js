@@ -1,6 +1,7 @@
 // Independent root Sessions live in sidebar groups by engine and do not receive team tools.
 import { randomUUID } from 'node:crypto'
 import { AGENT_NAME, AGENT_SESSION_TITLE_MAX } from './constants.js'
+import { serviceOf } from './services.js'
 import { splitRef } from './text.js'
 import { ENGINES, ROUTE_PREFIX, isLocalAgentRoute } from './local-agents/engines.js'
 
@@ -157,7 +158,21 @@ export function install(rt) {
     }
   }
 
-  async function createAgentSession(agentId, workspaceId, agentPreset) {
+  async function sessionDefaults(sessionId) {
+    if (sessionId === undefined) return {}
+    const live = serviceOf(ctx, 'agents')?.get?.(sessionId)
+    const session = live?.session ?? serviceOf(ctx, 'sessions')?.get?.(sessionId)
+    const values = session === undefined
+      ? await rt.observeSession(sessionId, observation => observation.projections?.values, { projectionMode: 'all' })
+      : serviceOf(ctx, 'sessionProjections')?.snapshot?.(session, ['modelSelection', 'permissions'])?.values
+    const permissions = serviceOf(ctx, 'permissionPresets')
+    return {
+      model: live?.model?.current?.() ?? values?.modelSelection?.next ?? values?.modelSelection?.lastUsed,
+      permission: (session === undefined ? undefined : permissions?.current?.(session)) ?? values?.permissions?.currentValue,
+    }
+  }
+
+  async function createAgentSession(agentId, workspaceId, agentPreset, sourceSessionId) {
     writeCheck()
     const agent = record(agentId)
     checkEngine(agent.engine)
@@ -169,28 +184,34 @@ export function install(rt) {
     const preset = agent.engine === undefined && typeof agentPreset === 'string' && agentPreset.trim() !== '' && agentPreset.trim().length <= 128
       ? agentPreset.trim()
       : undefined
+    const source = agent.sessions.includes(sourceSessionId) ? sourceSessionId : agent.sessions.at(-1)
+    const { model, permission } = preset === undefined ? await sessionDefaults(source) : {}
     const { sessionId } = await (rt.createManagedSession ?? ctx.sessionController.create.bind(ctx.sessionController))({
       workspaceId: target,
       ...(preset ? { agentPreset: preset } : {}),
     })
-    if (agent.engine !== undefined) {
-      try {
+    try {
+      if (model?.provider && model?.model && (agent.engine === undefined || model.provider === agent.engine)) {
+        const ref = `${model.provider}/${model.model}`
+        const modelScope = await rt.sessionModelScope?.(sessionId, {}, ref)
+        await rt.selectSessionModel(sessionId, model, { modelScope })
+      } else if (agent.engine !== undefined) {
         await selectGroupEngine(sessionId, agent.engine)
-        await rt.save({
-          required: true,
-          stage: () => {
-            agent.sessions.push(sessionId)
-            return () => { agent.sessions.pop() }
-          },
-          commit: () => { agent.sessions.push(sessionId) },
-        })
-      } catch (error) {
-        await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true }).catch(() => {})
-        throw error
       }
-    } else {
-      agent.sessions.push(sessionId)
-      await rt.save()
+      if (typeof permission === 'string' && permission !== '') {
+        await rt.applyPermission({ permission }, sessionId)
+      }
+      await rt.save({
+        required: true,
+        stage: () => {
+          agent.sessions.push(sessionId)
+          return () => { agent.sessions.pop() }
+        },
+        commit: () => { agent.sessions.push(sessionId) },
+      })
+    } catch (error) {
+      await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true }).catch(() => {})
+      throw error
     }
     return sessionId
   }

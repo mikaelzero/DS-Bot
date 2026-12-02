@@ -24,7 +24,7 @@ import { chatRoom, dshCollapsed } from './chat-room.js'
 import { ESCAPE_PRIORITY, useEscape } from './overlay-hooks.js'
 import { InboxEntry, waitLineOf, waitsOf } from './inbox.js'
 import { availableSidebarShortcuts, sidebarShortcuts } from './sidebar-shortcuts.js'
-import { ArchivedSessionList, SessionListBack } from './session-archive.js'
+import { ArchivedSessionList, SessionListBack, SessionListPage } from './session-archive.js'
 
 // Maximum retries to collapse DSH's own sidebar before stopping, so a shell that
 // stays uncollapsed never spins data-bt-collapsing and re-renders forever (#2050).
@@ -345,19 +345,20 @@ function AgentSessionList({ agent, actions, useSessions, useSessionStatus, useUi
   const sessions = useAgentSessions(agent, useSessions, useSessionStatus)
   const renaming = useUi(value => value.renameAgent)
   const [showArchived, setShowArchived] = useState(false)
-  if (showArchived) return h(Fragment, null,
-    h(SessionListBack, { key: 'archive', onBack: () => setShowArchived(false) }),
-    h(ArchivedSessionList, { agent, readOnly: roster.readOnly, actions }))
-  return h(Fragment, null,
-    h(SessionListBack, { key: 'sessions', onBack }),
-    h('button', { type: 'button', className: 'bt-agent-sub-row bt-agent-new', disabled: Boolean(roster.readOnly), onClick: () => { void actions.newAgentSession(agent.id).catch(error => actions.reportError(error, 'agent-session')) } },
-      h(PlusIcon), h('span', { className: 'bt-agent-sub-title' }, t('New session'))),
-    sessions.map(session => h(AgentSessionRow, {
-      key: session.id, session, agent, actions, renaming: renaming === session.id,
-    })),
-    Object.keys(agent.archived ?? {}).length > 0 ? h('button', {
-      type: 'button', className: 'bt-agent-sub-row bt-agent-new', onClick: () => setShowArchived(true),
-    }, h(ArchiveIcon), h('span', { className: 'bt-agent-sub-title' }, t('Archived sessions')), h(ChevronRightIcon)) : null)
+  return h(SessionListPage, { depth: showArchived ? 2 : 1 },
+    showArchived ? h(Fragment, null,
+      h(SessionListBack, { key: 'archive', onBack: () => setShowArchived(false) }),
+      h(ArchivedSessionList, { agent, readOnly: roster.readOnly, actions }))
+      : h(Fragment, null,
+      h(SessionListBack, { key: 'sessions', onBack }),
+      h('button', { type: 'button', className: 'bt-agent-sub-row bt-agent-new', disabled: Boolean(roster.readOnly), onClick: () => { void actions.newAgentSession(agent.id).catch(error => actions.reportError(error, 'agent-session')) } },
+        h(PlusIcon), h('span', { className: 'bt-agent-sub-title' }, t('New session'))),
+      sessions.map(session => h(AgentSessionRow, {
+        key: session.id, session, agent, actions, renaming: renaming === session.id,
+      })),
+      Object.keys(agent.archived ?? {}).length > 0 ? h('button', {
+        type: 'button', className: 'bt-agent-sub-row bt-agent-new', onClick: () => setShowArchived(true),
+      }, h(ArchiveIcon), h('span', { className: 'bt-agent-sub-title' }, t('Archived sessions')), h(ChevronRightIcon)) : null))
 }
 
 function renderSidebarEntry(entry, rowProps, markedUnread, onDragStart) {
@@ -1190,28 +1191,29 @@ export function TeamSidebar(props) {
     },
       props.renderPluginRows?.(wideContent),
       wideContent ? (main ? h(BotRow, { ...rowProps, bot: main, marked: markedUnread[main.id] === true }) : roster.ready ? null : bootFailed ? h(BootFailed, { actions }) : h('div', { className: 'bt-hint' }, t('Setting up your Main Bot…'))) : null,
-      sessionGroup ? h(AgentSessionList, { ...rowProps, key: sessionGroup.id, agent: sessionGroup, onBack: closeSessionGroup }) : h(Fragment, null,
-      sections.length > 0 && wideContent
-        ? h('div', {
-            className: 'bt-sec-ungrouped',
-            'data-dragging': dragId ? 'true' : undefined,
-            'data-drop': dropTarget === '__none__' ? 'true' : undefined,
-            onDragOver: event => onDragOverSec(event, '__none__'),
-            onDrop: event => onDropSec(event, null),
-          }, ungrouped.map(entry => renderSidebarEntry(entry, rowProps, markedUnread, onDragStart)))
-        : ungrouped.map(entry => renderSidebarEntry(entry, rowProps, markedUnread, onDragStart)),
-      sections.map(section => h(SectionBlock, {
-        key: section.id,
-        section,
-        entries: order.filter(entry => entry.item.sectionId === section.id),
-        rowProps,
-        markedUnread,
-        renaming: renameSection === section.id,
-        dropTarget,
-        onDragStart,
-        onDragOverSec,
-        onDropSec,
-      })))),
+      h(SessionListPage, { depth: sessionGroup ? 1 : 0, enabled: wideContent },
+        sessionGroup ? h(AgentSessionList, { ...rowProps, key: sessionGroup.id, agent: sessionGroup, onBack: closeSessionGroup }) : h(Fragment, null,
+        sections.length > 0 && wideContent
+          ? h('div', {
+              className: 'bt-sec-ungrouped',
+              'data-dragging': dragId ? 'true' : undefined,
+              'data-drop': dropTarget === '__none__' ? 'true' : undefined,
+              onDragOver: event => onDragOverSec(event, '__none__'),
+              onDrop: event => onDropSec(event, null),
+            }, ungrouped.map(entry => renderSidebarEntry(entry, rowProps, markedUnread, onDragStart)))
+          : ungrouped.map(entry => renderSidebarEntry(entry, rowProps, markedUnread, onDragStart)),
+        sections.map(section => h(SectionBlock, {
+          key: section.id,
+          section,
+          entries: order.filter(entry => entry.item.sectionId === section.id),
+          rowProps,
+          markedUnread,
+          renaming: renameSection === section.id,
+          dropTarget,
+          onDragStart,
+          onDragOverSec,
+          onDropSec,
+        }))))),
     foot)
   const hideTitleToggle = props.hideTitleToggle === true
   return h(Fragment, null,

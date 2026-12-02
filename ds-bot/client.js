@@ -35087,8 +35087,10 @@ body[data-bt-motion=lively] :is(.bt-row,.bt-tile)>.bt-mark:hover .bt-badge-alert
 .bt-side-top .bt-round:hover{background:var(--bt-hover);color:var(--bt-ink)}
 .bt-side-top .bt-round svg{width:16px;height:16px}
 .bt-list{display:flex;flex-direction:column;gap:3px;overflow-y:auto;min-height:0;flex:1 1 auto}
+.bt-session-list-page{display:flex;flex-direction:column;gap:inherit;min-width:0;flex:none}
+.bt-rail .bt-session-list-page{display:contents}
 /* Chromium ignores ::-webkit-scrollbar when scrollbar-width or scrollbar-color (inherited) is non-auto. */
-.bt-side:not(.bt-rail)>.bt-list{margin-right:-12px;scrollbar-gutter:stable;scrollbar-width:auto;scrollbar-color:auto}
+.bt-side:not(.bt-rail)>.bt-list{margin-right:-12px;overflow-x:hidden;overflow-y:scroll;scrollbar-width:auto;scrollbar-color:auto}
 .bt-side:not(.bt-rail)>.bt-list::-webkit-scrollbar{width:12px}
 .bt-side:not(.bt-rail)>.bt-list::-webkit-scrollbar-track{background:transparent}
 .bt-side:not(.bt-rail)>.bt-list::-webkit-scrollbar-thumb{border:4px solid transparent;border-radius:6px;background:color-mix(in srgb,var(--bt-ink) 16%,transparent) padding-box}
@@ -56301,6 +56303,23 @@ function useArchivedSessionDeletion(sessionId) {
   }, [sessionId]);
   return sessionId !== void 0 && checked === sessionId;
 }
+function SessionListPage({ depth, enabled = true, children }) {
+  const page = (0, import_react50.useRef)(null);
+  const previous = (0, import_react50.useRef)(depth);
+  (0, import_react50.useLayoutEffect)(() => {
+    const direction = Math.sign(depth - previous.current);
+    previous.current = depth;
+    const element = page.current;
+    if (!direction || !enabled || reducedMotion() || !element?.animate) return;
+    const slide = element.animate([{ translate: `${direction * 14}px` }, { translate: "none" }], SPRING_SLIDE);
+    const fade = element.animate([{ opacity: 0.45 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
+    return () => {
+      slide.cancel();
+      fade.cancel();
+    };
+  }, [depth, enabled]);
+  return (0, import_react50.createElement)("div", { ref: page, className: "bt-session-list-page" }, children);
+}
 function SessionListBack({ onBack }) {
   const back = (0, import_react50.useRef)(null);
   (0, import_react50.useEffect)(() => {
@@ -56726,36 +56745,39 @@ function AgentSessionList({ agent, actions, useSessions, useSessionStatus, useUi
   const sessions = useAgentSessions(agent, useSessions, useSessionStatus);
   const renaming = useUi((value) => value.renameAgent);
   const [showArchived, setShowArchived] = (0, import_react51.useState)(false);
-  if (showArchived) return (0, import_react51.createElement)(
-    import_react51.Fragment,
-    null,
-    (0, import_react51.createElement)(SessionListBack, { key: "archive", onBack: () => setShowArchived(false) }),
-    (0, import_react51.createElement)(ArchivedSessionList, { agent, readOnly: roster.readOnly, actions })
-  );
   return (0, import_react51.createElement)(
-    import_react51.Fragment,
-    null,
-    (0, import_react51.createElement)(SessionListBack, { key: "sessions", onBack }),
-    (0, import_react51.createElement)(
-      "button",
-      { type: "button", className: "bt-agent-sub-row bt-agent-new", disabled: Boolean(roster.readOnly), onClick: () => {
-        void actions.newAgentSession(agent.id).catch((error) => actions.reportError(error, "agent-session"));
-      } },
-      (0, import_react51.createElement)(PlusIcon),
-      (0, import_react51.createElement)("span", { className: "bt-agent-sub-title" }, t("New session"))
-    ),
-    sessions.map((session) => (0, import_react51.createElement)(AgentSessionRow, {
-      key: session.id,
-      session,
-      agent,
-      actions,
-      renaming: renaming === session.id
-    })),
-    Object.keys(agent.archived ?? {}).length > 0 ? (0, import_react51.createElement)("button", {
-      type: "button",
-      className: "bt-agent-sub-row bt-agent-new",
-      onClick: () => setShowArchived(true)
-    }, (0, import_react51.createElement)(ArchiveIcon), (0, import_react51.createElement)("span", { className: "bt-agent-sub-title" }, t("Archived sessions")), (0, import_react51.createElement)(ChevronRightIcon)) : null
+    SessionListPage,
+    { depth: showArchived ? 2 : 1 },
+    showArchived ? (0, import_react51.createElement)(
+      import_react51.Fragment,
+      null,
+      (0, import_react51.createElement)(SessionListBack, { key: "archive", onBack: () => setShowArchived(false) }),
+      (0, import_react51.createElement)(ArchivedSessionList, { agent, readOnly: roster.readOnly, actions })
+    ) : (0, import_react51.createElement)(
+      import_react51.Fragment,
+      null,
+      (0, import_react51.createElement)(SessionListBack, { key: "sessions", onBack }),
+      (0, import_react51.createElement)(
+        "button",
+        { type: "button", className: "bt-agent-sub-row bt-agent-new", disabled: Boolean(roster.readOnly), onClick: () => {
+          void actions.newAgentSession(agent.id).catch((error) => actions.reportError(error, "agent-session"));
+        } },
+        (0, import_react51.createElement)(PlusIcon),
+        (0, import_react51.createElement)("span", { className: "bt-agent-sub-title" }, t("New session"))
+      ),
+      sessions.map((session) => (0, import_react51.createElement)(AgentSessionRow, {
+        key: session.id,
+        session,
+        agent,
+        actions,
+        renaming: renaming === session.id
+      })),
+      Object.keys(agent.archived ?? {}).length > 0 ? (0, import_react51.createElement)("button", {
+        type: "button",
+        className: "bt-agent-sub-row bt-agent-new",
+        onClick: () => setShowArchived(true)
+      }, (0, import_react51.createElement)(ArchiveIcon), (0, import_react51.createElement)("span", { className: "bt-agent-sub-title" }, t("Archived sessions")), (0, import_react51.createElement)(ChevronRightIcon)) : null
+    )
   );
 }
 function renderSidebarEntry(entry, rowProps, markedUnread, onDragStart) {
@@ -57597,28 +57619,32 @@ function TeamSidebar(props) {
       },
       props.renderPluginRows?.(wideContent),
       wideContent ? main ? (0, import_react51.createElement)(BotRow, { ...rowProps, bot: main, marked: markedUnread[main.id] === true }) : roster.ready ? null : bootFailed ? (0, import_react51.createElement)(BootFailed, { actions }) : (0, import_react51.createElement)("div", { className: "bt-hint" }, t("Setting up your Main Bot…")) : null,
-      sessionGroup ? (0, import_react51.createElement)(AgentSessionList, { ...rowProps, key: sessionGroup.id, agent: sessionGroup, onBack: closeSessionGroup }) : (0, import_react51.createElement)(
-        import_react51.Fragment,
-        null,
-        sections.length > 0 && wideContent ? (0, import_react51.createElement)("div", {
-          className: "bt-sec-ungrouped",
-          "data-dragging": dragId ? "true" : void 0,
-          "data-drop": dropTarget === "__none__" ? "true" : void 0,
-          onDragOver: (event) => onDragOverSec(event, "__none__"),
-          onDrop: (event) => onDropSec(event, null)
-        }, ungrouped.map((entry) => renderSidebarEntry(entry, rowProps, markedUnread, onDragStart))) : ungrouped.map((entry) => renderSidebarEntry(entry, rowProps, markedUnread, onDragStart)),
-        sections.map((section) => (0, import_react51.createElement)(SectionBlock, {
-          key: section.id,
-          section,
-          entries: order.filter((entry) => entry.item.sectionId === section.id),
-          rowProps,
-          markedUnread,
-          renaming: renameSection === section.id,
-          dropTarget,
-          onDragStart,
-          onDragOverSec,
-          onDropSec
-        }))
+      (0, import_react51.createElement)(
+        SessionListPage,
+        { depth: sessionGroup ? 1 : 0, enabled: wideContent },
+        sessionGroup ? (0, import_react51.createElement)(AgentSessionList, { ...rowProps, key: sessionGroup.id, agent: sessionGroup, onBack: closeSessionGroup }) : (0, import_react51.createElement)(
+          import_react51.Fragment,
+          null,
+          sections.length > 0 && wideContent ? (0, import_react51.createElement)("div", {
+            className: "bt-sec-ungrouped",
+            "data-dragging": dragId ? "true" : void 0,
+            "data-drop": dropTarget === "__none__" ? "true" : void 0,
+            onDragOver: (event) => onDragOverSec(event, "__none__"),
+            onDrop: (event) => onDropSec(event, null)
+          }, ungrouped.map((entry) => renderSidebarEntry(entry, rowProps, markedUnread, onDragStart))) : ungrouped.map((entry) => renderSidebarEntry(entry, rowProps, markedUnread, onDragStart)),
+          sections.map((section) => (0, import_react51.createElement)(SectionBlock, {
+            key: section.id,
+            section,
+            entries: order.filter((entry) => entry.item.sectionId === section.id),
+            rowProps,
+            markedUnread,
+            renaming: renameSection === section.id,
+            dropTarget,
+            onDragStart,
+            onDragOverSec,
+            onDropSec
+          }))
+        )
       )
     ),
     foot
@@ -86049,15 +86075,16 @@ function apply(ctx) {
       if (agent === void 0) return;
       return singleFlight(agentNewInFlight, agentId, async () => {
         const list = ctx.sessions.list.getSnapshot();
-        const latest = latestAgentSession(agentId, list);
+        const active = mainView();
+        const sourceSessionId = agent.sessions?.includes(active) ? active : latestAgentSession(agentId, list);
         const pending = pendingAgentSession.get(agentId);
         if (pending !== void 0 && list.byId[pending] !== void 0) pendingAgentSession.delete(agentId);
-        const reuse = agentSessionToReuse(list, latest, pending);
+        const reuse = agentSessionToReuse(list, sourceSessionId, pending);
         if (reuse !== void 0 && agent.sourceNames?.[reuse] === void 0) {
           actions.openAgentSession(reuse);
           return reuse;
         }
-        const { sessionId } = await after(call("agent-session", { agentId, workspaceId: workspaceOf(latest) }));
+        const { sessionId } = await after(call("agent-session", { agentId, workspaceId: workspaceOf(sourceSessionId), sourceSessionId }));
         if (ctx.sessions.list.getSnapshot().byId[sessionId] === void 0) pendingAgentSession.set(agentId, sessionId);
         actions.openAgentSession(sessionId);
         return sessionId;

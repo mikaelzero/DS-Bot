@@ -220,6 +220,48 @@ test('creating from a Bot can select a native engine without copying its chat', 
   assert.deepEqual(rt.agentOf(blank.sessionId).sessions, [codexId, blank.sessionId])
 })
 
+test('new sessions copy the chosen same-group model, effort and permission without opening its history', async (t) => {
+  const team = structuredClone(TEAM)
+  const engine = 'local-codex-cli'
+  team.agents = {
+    codex: { id: 'codex', engine, name: 'Codex CLI', sessions: ['chosen', 'latest'], createdAt: 1 },
+    dsh: { id: 'dsh', name: 'DSH Agent', sessions: ['other'], createdAt: 2 },
+  }
+  const { call, stop, ctx, created } = start(team)
+  t.after(stop)
+  await call('state', {})
+  rt.isLocalAgentAvailable = () => true
+  const reads = []
+  rt.observeSession = async (id, read) => {
+    reads.push(id)
+    return read({ projections: { values: {
+      modelSelection: { next: { provider: engine, model: id, reasoningEffort: 'high' } },
+      permissions: { currentValue: 'workspace-write' },
+    } } })
+  }
+  ctx.sessionController.fork = () => assert.fail('a new session must not fork its source')
+  const models = []
+  const permissions = []
+  rt.selectSessionModel = async (id, model) => { models.push([id, model]) }
+  rt.applyPermission = async ({ permission }, id) => { permissions.push([id, permission]) }
+
+  const chosen = (await call('agent-session', { agentId: 'codex', sourceSessionId: 'chosen' })).value.sessionId
+  const fallback = (await call('agent-session', { agentId: 'codex', sourceSessionId: 'other' })).value.sessionId
+  assert.deepEqual(reads, ['chosen', chosen])
+  assert.deepEqual(models, [
+    [chosen, { provider: engine, model: 'chosen', reasoningEffort: 'high' }],
+    [fallback, { provider: engine, model: chosen, reasoningEffort: 'high' }],
+  ])
+  assert.deepEqual(permissions, [[chosen, 'workspace-write'], [fallback, 'workspace-write']])
+  assert.equal(created.length, 2)
+  assert.equal(rt.agentSessionSource(chosen), undefined)
+
+  const explicit = await call('agent-session', { agentId: 'dsh', sourceSessionId: 'other', agentPreset: 'custom' })
+  assert.equal(explicit.ok, true)
+  assert.equal(created.at(-1).agentPreset, 'custom')
+  assert.deepEqual(reads, ['chosen', chosen])
+})
+
 test('loading a mixed legacy group moves active and archived CLI sessions without changing their IDs', async (t) => {
   const team = structuredClone(TEAM)
   team.agents = {

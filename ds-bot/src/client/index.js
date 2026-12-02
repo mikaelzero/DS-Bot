@@ -663,15 +663,16 @@ export function apply(ctx) {
       // One create per Agent at a time, so two clicks in a row make one Session.
       return singleFlight(agentNewInFlight, agentId, async () => {
         const list = ctx.sessions.list.getSnapshot()
-        const latest = latestAgentSession(agentId, list)
+        const active = mainView()
+        const sourceSessionId = agent.sessions?.includes(active) ? active : latestAgentSession(agentId, list)
         const pending = pendingAgentSession.get(agentId)
         if (pending !== undefined && list.byId[pending] !== undefined) pendingAgentSession.delete(agentId)
-        const reuse = agentSessionToReuse(list, latest, pending)
+        const reuse = agentSessionToReuse(list, sourceSessionId, pending)
         if (reuse !== undefined && agent.sourceNames?.[reuse] === undefined) {
           actions.openAgentSession(reuse)
           return reuse
         }
-        const { sessionId } = await after(call('agent-session', { agentId, workspaceId: workspaceOf(latest) }))
+        const { sessionId } = await after(call('agent-session', { agentId, workspaceId: workspaceOf(sourceSessionId), sourceSessionId }))
         if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) pendingAgentSession.set(agentId, sessionId)
         actions.openAgentSession(sessionId)
         return sessionId

@@ -4,7 +4,7 @@
 import { createElement as h, Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FishLogo } from '../../../ds-bot/src/client/dsh-primitives.js'
 import { AgentBadge } from '../../../ds-bot/src/client/agent-badge.js'
-import { ArchivedSessionList, SessionListBack } from '../../../ds-bot/src/client/session-archive.js'
+import { ArchivedSessionList, SessionListBack, SessionListPage } from '../../../ds-bot/src/client/session-archive.js'
 import { t } from '../../../ds-bot/src/client/i18n.js'
 import { ArchiveIcon, CheckIcon, ChevronRightIcon, DotsIcon, FolderIcon, PencilIcon, PlusIcon, SidebarIcon, SpinnerIcon } from '../../../ds-bot/src/client/icons.js'
 import { relativeShort } from '../../../ds-bot/src/client/text.js'
@@ -179,21 +179,22 @@ function ClassicSessionList({ agent, actions, readOnly, useSessions, useSessionS
     loading ? h('span', { className: 'bt-session-mark', 'data-status': 'running', 'aria-hidden': true }, h(SpinnerIcon)) : null,
     h(ChevronRightIcon))
   }
-  if (showArchived) return h(Fragment, null,
-    h(SessionListBack, { key: 'archive', onBack: () => setShowArchived(false) }),
-    h(ArchivedSessionList, { agent, actions, readOnly }))
-  return h(Fragment, null,
-    h(SessionListBack, { key: 'sessions', onBack }),
-    h('button', {
-      type: 'button', className: 'bt-agent-sub-row bt-agent-new', disabled: readOnly,
-      onClick: () => { void actions.newAgentSession(agent.id).catch(error => actions.reportError?.(error, 'agent-session')) },
-    }, h(PlusIcon), h('span', { className: 'bt-agent-sub-title' }, t('New session'))),
-    sessions.map(session => h(ClassicSessionRow, {
-      key: session.id, session, agent, actions, renaming: renaming === session.id, readOnly,
-    })),
-    hasArchive ? h('button', {
-      type: 'button', className: 'bt-agent-sub-row bt-agent-new', onClick: () => setShowArchived(true),
-    }, h(ArchiveIcon), h('span', { className: 'bt-agent-sub-title' }, t('Archived sessions')), h(ChevronRightIcon)) : null)
+  return h(SessionListPage, { depth: showArchived ? 2 : 1 },
+    showArchived ? h(Fragment, null,
+      h(SessionListBack, { key: 'archive', onBack: () => setShowArchived(false) }),
+      h(ArchivedSessionList, { agent, actions, readOnly }))
+      : h(Fragment, null,
+      h(SessionListBack, { key: 'sessions', onBack }),
+      h('button', {
+        type: 'button', className: 'bt-agent-sub-row bt-agent-new', disabled: readOnly,
+        onClick: () => { void actions.newAgentSession(agent.id).catch(error => actions.reportError?.(error, 'agent-session')) },
+      }, h(PlusIcon), h('span', { className: 'bt-agent-sub-title' }, t('New session'))),
+      sessions.map(session => h(ClassicSessionRow, {
+        key: session.id, session, agent, actions, renaming: renaming === session.id, readOnly,
+      })),
+      hasArchive ? h('button', {
+        type: 'button', className: 'bt-agent-sub-row bt-agent-new', onClick: () => setShowArchived(true),
+      }, h(ArchiveIcon), h('span', { className: 'bt-agent-sub-title' }, t('Archived sessions')), h(ChevronRightIcon)) : null))
 }
 
 export function ClassicSidebar({ useRoster, useSessions, useSessionStatus, useUi, actions, wide, pluginRows }) {
@@ -202,6 +203,8 @@ export function ClassicSidebar({ useRoster, useSessions, useSessionStatus, useUi
   const agent = groups.find(group => group.engine === undefined) ?? null
   const [groupId, setGroupId] = useState(null)
   const activeGroup = groups.find(group => group.id === groupId)
+  const list = useRef(null)
+  useLayoutEffect(() => { if (list.current) list.current.scrollTop = 0 }, [activeGroup?.id])
   const readOnly = Boolean(roster.readOnly)
   const createSession = () => {
     if (readOnly) return
@@ -244,17 +247,18 @@ export function ClassicSidebar({ useRoster, useSessions, useSessionStatus, useUi
     },
     h('span', { className: 'dsb-classic-new-ico', 'aria-hidden': true }, h(PlusIcon)),
     h('span', { className: 'dsb-classic-new-label' }, t('New session'))),
-    h('div', { key: activeGroup?.id ?? 'groups', className: 'dsb-classic-list', role: 'region', 'aria-label': activeGroup?.name ?? t('Classic Agent mode') },
-      activeGroup ? h(ClassicSessionList, { agent: activeGroup, useSessions, useSessionStatus, useUi, actions, readOnly, onBack: () => setGroupId(null) }) : h(Fragment, null,
-      pluginRows,
-      groups.length === 0
-        ? h('div', { className: 'dsb-classic-empty' },
-          h('span', { className: 'dsb-classic-empty-mark', 'aria-hidden': true }, h(FishLogo, { size: 28 })),
-          h('span', { className: 'dsb-classic-empty-text' }, t('No messages yet')))
-        : null,
-      groups.map(group => h(ClassicSessionList, {
-        key: group.id, agent: group, useSessions, useSessionStatus, useUi, actions, readOnly, onOpen: () => setGroupId(group.id),
-      })))))
+    h('div', { ref: list, className: 'dsb-classic-list', role: 'region', 'aria-label': activeGroup?.name ?? t('Classic Agent mode') },
+      h(SessionListPage, { depth: activeGroup ? 1 : 0 },
+        activeGroup ? h(ClassicSessionList, { key: activeGroup.id, agent: activeGroup, useSessions, useSessionStatus, useUi, actions, readOnly, onBack: () => setGroupId(null) }) : h(Fragment, null,
+        pluginRows,
+        groups.length === 0
+          ? h('div', { className: 'dsb-classic-empty' },
+            h('span', { className: 'dsb-classic-empty-mark', 'aria-hidden': true }, h(FishLogo, { size: 28 })),
+            h('span', { className: 'dsb-classic-empty-text' }, t('No messages yet')))
+          : null,
+        groups.map(group => h(ClassicSessionList, {
+          key: group.id, agent: group, useSessions, useSessionStatus, useUi, actions, readOnly, onOpen: () => setGroupId(group.id),
+        }))))))
 }
 
 const NO_STATUS_MAP = new Map()

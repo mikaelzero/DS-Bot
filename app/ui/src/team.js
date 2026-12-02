@@ -665,11 +665,13 @@ export function createTeam() {
       const existing = agentNewInFlight.get(flightKey)
       if (existing) return existing
       const workPromise = (async () => {
-        const latest = latestAgentSession(agentId)
-        const latestRow = latest ? sessions.getSnapshot().byId[latest] : undefined
+        const active = shown.getSnapshot()
+        const sourceSessionId = agent.sessions?.includes(active) ? active : latestAgentSession(agentId)
+        const workspaceId = sessions.getSnapshot().byId[sourceSessionId]?.workspaceId
         const { sessionId } = await after(call('agent-session', {
           agentId,
-          ...(latestRow?.workspaceId ? { workspaceId: latestRow.workspaceId } : {}),
+          sourceSessionId,
+          ...(workspaceId ? { workspaceId } : {}),
           ...(agentPreset ? { agentPreset } : {}),
         }))
         editRow(sessionId, row => ({ ...row, id: sessionId, updatedAt: Date.now(), blank: true }))

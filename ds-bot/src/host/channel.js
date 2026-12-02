@@ -1059,7 +1059,7 @@ export function install(rt) {
           return ok(await rt.agentPage(String(body.agentId ?? ''), body.cursor ?? undefined, body.steps === true))
         case 'agent-session':
           await rt.load()
-          return ok({ sessionId: await rt.createAgentSession(body.agentId, body.workspaceId, body.agentPreset) })
+          return ok({ sessionId: await rt.createAgentSession(body.agentId, body.workspaceId, body.agentPreset, body.sourceSessionId) })
         case 'agent-session-from-bot':
           await rt.load()
           return ok({ sessionId: await rt.createAgentSessionFromBot(body.botId, body.engine) })
