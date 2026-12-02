@@ -634,6 +634,13 @@ export function createTeam() {
         }
       })
     },
+    addAgentSessionFromBot: async (botId) => {
+      const { sessionId } = await after(call('agent-session-from-bot', { botId }))
+      editRow(sessionId, row => ({ ...row, id: sessionId, updatedAt: Date.now(), blank: true }))
+      actions.openAgentSession(sessionId)
+      void refreshClassicSessions()
+      return sessionId
+    },
     addAgent: async (options = {}) => {
       const agentPreset = typeof options?.agentPreset === 'string' && options.agentPreset.trim() !== '' ? options.agentPreset.trim() : undefined
       const agent = await after(call('add-agent', agentPreset ? { agentPreset } : {}))
@@ -685,6 +692,10 @@ export function createTeam() {
         else if (snap.mainBotId) actions.openSession(snap.mainBotId)
         else shown.set(null)
       }
+      void refreshClassicSessions()
+    },
+    restoreAgentSession: async (agentId, sessionId) => {
+      await after(call('agent-restore', { agentId, sessionId }))
       void refreshClassicSessions()
     },
     renameAgentSession: async (agentId, sessionId, title) => {

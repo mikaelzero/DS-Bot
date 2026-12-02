@@ -8,7 +8,7 @@ import { ArchiveIcon, DotsIcon, FolderIcon, PencilIcon, PlusIcon, SidebarIcon } 
 import { relativeShort } from '../../../ds-bot/src/client/text.js'
 import { activityTime } from '../../../ds-bot/src/shared/conversation-order.js'
 
-const sessionLabel = session => (!session.blank && session.title && session.title.trim() !== '' ? session.title : t('New session'))
+const sessionLabel = session => session.title?.trim() || t('New session')
 
 function folderBaseName(cwd) {
   if (typeof cwd !== 'string') return ''
@@ -31,6 +31,7 @@ function canSwimOnHover(event) {
 }
 
 function ClassicSessionRow({ session, agent, actions, renaming, readOnly }) {
+  const source = agent.sourceNames?.[session.id]
   const inputRef = useRef(null)
   const settledRef = useRef(false)
   useLayoutEffect(() => {
@@ -41,7 +42,7 @@ function ClassicSessionRow({ session, agent, actions, renaming, readOnly }) {
   }, [renaming])
 
   if (renaming) {
-    const initialTitle = session.blank ? '' : session.title
+    const initialTitle = session.title
     const commit = (keep) => {
       if (settledRef.current) return
       settledRef.current = true
@@ -98,7 +99,9 @@ function ClassicSessionRow({ session, agent, actions, renaming, readOnly }) {
     },
   },
   session.running ? h('span', { className: 'dsb-classic-dot', 'aria-hidden': true }) : null,
-  h('span', { className: 'dsb-classic-title' }, sessionLabel(session)),
+  source ? h('span', { className: 'dsb-classic-title' }, sessionLabel(session),
+    h('small', { className: 'dsb-classic-time dsb-classic-source' }, source))
+    : h('span', { className: 'dsb-classic-title' }, sessionLabel(session)),
   session.at > 0 ? h('span', { className: 'dsb-classic-time' }, relativeShort(session.at)) : null),
   !readOnly ? h('div', { className: 'dsb-classic-acts' },
     h('button', {
@@ -128,6 +131,8 @@ export function ClassicSidebar({ useRoster, useSessions, useSessionStatus, useUi
   const agent = (roster.agents ?? [])[0] ?? null
   const readOnly = Boolean(roster.readOnly)
   const renaming = useUi(value => value.renameAgent)
+  const [showArchived, setShowArchived] = useState(false)
+  const archived = Object.entries(agent?.archived ?? {})
 
   const sessionIds = agent?.sessions ?? []
   const infoKey = useSessions(list => JSON.stringify(sessionIds.map((id, order) => {
@@ -137,7 +142,7 @@ export function ClassicSidebar({ useRoster, useSessions, useSessionStatus, useUi
       id,
       order,
       blank,
-      title: blank ? '' : (row?.displayTitle || row?.title || ''),
+      title: blank ? (agent?.sourceNames?.[id] ? row?.title ?? '' : '') : (row?.title || row?.displayTitle || ''),
       at: activityTime(row?.updatedAt),
       running: row?.running === true,
       active: (row?.retainedBy?.mainView ?? 0) > 0,
@@ -210,7 +215,17 @@ export function ClassicSidebar({ useRoster, useSessions, useSessionStatus, useUi
           actions,
           renaming: renaming === session.id,
           readOnly,
-        }))))
+        })),
+      archived.length > 0 ? h('button', {
+        type: 'button', className: 'bt-agent-sub-row bt-agent-new', 'aria-expanded': showArchived,
+        onClick: () => setShowArchived(value => !value),
+      }, h(ArchiveIcon), h('span', { className: 'bt-agent-sub-title' }, t('Archived sessions'))) : null,
+      showArchived ? archived.map(([id, title]) => h('div', { key: id, className: 'bt-agent-sub-row', role: 'listitem' },
+        h('span', { className: 'bt-agent-sub-title' }, title || t('New session')),
+        !readOnly ? h('button', {
+          type: 'button', className: 'bt-soft bt-soft-sm',
+          onClick: () => { void actions.restoreAgentSession(agent.id, id).catch(error => actions.reportError?.(error, 'agent-restore')) },
+        }, t('Restore')) : null)) : null))
 }
 
 const NO_STATUS_MAP = new Map()

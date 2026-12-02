@@ -601,7 +601,25 @@ async function chat(cdp) {
   }
   await sleep(1000)
   console.log(`check-packed: chat ${JSON.stringify(await evaluate('document.body.innerText.slice(-200)'))}`)
+  await checkBotBasedSession(evaluate, until, main)
   if (process.platform === 'darwin') await checkComputerHelper(evaluate, until)
+}
+
+async function checkBotBasedSession(evaluate, until, botId) {
+  const createMenu = '.bt-leftcol button[aria-label="新建"]'
+  await until(`document.querySelector(${JSON.stringify(createMenu)})`, 'the team creation menu', 10_000)
+  await evaluate(`document.querySelector(${JSON.stringify(createMenu)}).click()`)
+  const option = label => `Array.from(document.querySelectorAll('.bt-newchat [role="option"]')).find(row => row.innerText.trim() === ${JSON.stringify(label)})`
+  await until(option('新会话'), 'the new session option', 10_000)
+  await evaluate(`${option('新会话')}.click()`)
+  await until(option('Chief'), 'the source Bot choice', 10_000)
+  await evaluate(`${option('Chief')}.click()`)
+  await until(`fetch('api/bot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'state', payload: {} }) }).then(r => r.json()).then(r => r.value.agents.some(agent => agent.sessions.some(id => id !== ${JSON.stringify(botId)} && agent.sourceNames?.[id] === 'Chief')))`, 'the Bot-based Agent session', 15_000)
+  await until("document.querySelector('main[data-classic]') && !document.querySelector('.bt-newchat')", 'the Agent conversation', 10_000)
+  if (await evaluate("document.querySelector('main[data-classic]').innerText.includes('packaged app check')")) {
+    throw new Error('the Bot-based session displays the source chat history')
+  }
+  console.log('check-packed: created a blank DSH Agent session from the team creation menu')
 }
 
 async function checkComputerHelper(evaluate, until) {
