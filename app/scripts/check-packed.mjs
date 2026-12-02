@@ -619,7 +619,13 @@ async function checkBotBasedSession(evaluate, until, botId) {
   if (await evaluate("document.querySelector('main[data-classic]').innerText.includes('packaged app check')")) {
     throw new Error('the Bot-based session displays the source chat history')
   }
-  console.log('check-packed: created a blank DSH Agent session from the team creation menu')
+  const group = "document.querySelector('.bt-agent > button[data-agent-id]')"
+  await until(`${group}?.getAttribute('aria-expanded') === 'true'`, 'the expanded Agent session list', 10_000)
+  await evaluate(`${group}.click()`)
+  await until(`${group}?.getAttribute('aria-expanded') === 'false' && document.querySelector('.bt-agent-sub[inert]') && document.querySelector('main[data-classic]')`, 'the Agent list to collapse while the chat stays open', 10_000)
+  await evaluate(`${group}.click()`)
+  await until(`${group}?.getAttribute('aria-expanded') === 'true' && document.querySelector('.bt-agent-sub-row[aria-current="page"]')`, 'the same Agent session to reappear in the list', 10_000)
+  console.log('check-packed: created a blank DSH Agent session and collapsed and reopened its sidebar list')
 }
 
 async function checkComputerHelper(evaluate, until) {

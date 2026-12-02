@@ -56457,7 +56457,8 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
     }));
   }, [info, statusInfo]);
   const renaming = useUi((value) => value.renameAgent);
-  const active = sessions.some((session) => session.active);
+  const activeSessionId = sessions.find((session) => session.active)?.id;
+  const active = activeSessionId !== void 0;
   const running = sessions.some((session) => session.running);
   const unread = sessions.some((session) => session.unread) || marked2 && !active;
   useMarkedUnread(agent.id, active, marked2, actions);
@@ -56465,7 +56466,11 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
   const label = ["DSH Agent", running ? t("Working") : "", unread ? t("Unread activity") : ""].filter(Boolean).join(", ");
   const [showArchived, setShowArchived] = (0, import_react50.useState)(false);
   const archived = Object.entries(agent.archived ?? {});
-  const open = wide && (active || archived.length > 0 && sessions.length === 0);
+  const [expanded, setExpanded] = (0, import_react50.useState)(active || archived.length > 0 && sessions.length === 0);
+  (0, import_react50.useEffect)(() => {
+    if (activeSessionId !== void 0) setExpanded(true);
+  }, [activeSessionId]);
+  const open = wide && expanded;
   return (0, import_react50.createElement)(
     "div",
     { className: "bt-agent" },
@@ -56477,10 +56482,11 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
         "aria-label": label,
         "aria-current": active ? "page" : void 0,
         "data-agent-id": agent.id,
+        "aria-expanded": wide ? open : void 0,
         title: wide ? void 0 : "DSH Agent",
         draggable: wide && onDragStart ? true : void 0,
         onDragStart: wide && onDragStart ? (event) => onDragStart(event, agent.id) : void 0,
-        onClick: () => actions.openAgent(agent.id),
+        onClick: wide ? () => setExpanded((value) => !value) : () => actions.openAgent(agent.id),
         onContextMenu: (event) => {
           event.preventDefault();
           actions.openMenu({ kind: "agent", id: agent.id, x: event.clientX, y: event.clientY });
@@ -56493,13 +56499,14 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
         (0, import_react50.createElement)("span", { className: "bt-row-name" }, "DSH Agent"),
         preview ? (0, import_react50.createElement)("span", { className: "bt-row-preview" }, preview) : null
       ) : null,
+      wide ? (0, import_react50.createElement)("span", { className: "bt-sec-chev", "aria-hidden": true }, (0, import_react50.createElement)(ChevronRightIcon)) : null,
       wide && unread && !active ? (0, import_react50.createElement)("span", { className: "bt-unread", "aria-hidden": true }) : !wide && unread && !active ? (0, import_react50.createElement)("span", { className: "bt-dot", "aria-hidden": true }) : null
     ),
     // The rail has no Session list. Left in, its text is wider than the rail, so this wrapper
     // filled the rail and the 56px row sat at its left edge instead of the centre.
     wide ? (0, import_react50.createElement)(
       "div",
-      { className: "bt-agent-sub", "data-open": open || void 0 },
+      { className: "bt-agent-sub", "data-open": open || void 0, inert: !open || void 0 },
       (0, import_react50.createElement)(
         "div",
         { className: "bt-agent-sub-in" },
@@ -57932,7 +57939,7 @@ var SIDEBAR_CSS = `
 .bt-sec-head:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
 .bt-sec-chev{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;color:var(--bt-ink-3);transition:transform ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing},color .12s ease}
 .bt-sec-head-wrap:hover .bt-sec-chev{color:var(--bt-ink-2)}
-.bt-sec[data-collapsed=false] .bt-sec-chev{transform:rotate(90deg)}
+.bt-sec[data-collapsed=false] .bt-sec-chev,.bt-agent > .bt-row[aria-expanded=true] .bt-sec-chev{transform:rotate(90deg)}
 .bt-sec-chev svg{width:12px;height:12px}
 .bt-sec-dot{width:6px;height:6px;border-radius:50%;corner-shape:round;flex:none}
 .bt-sec-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
