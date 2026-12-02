@@ -56301,7 +56301,7 @@ function useArchivedSessionDeletion(sessionId) {
   }, [sessionId]);
   return sessionId !== void 0 && checked === sessionId;
 }
-function SessionListHeader({ title, onBack }) {
+function SessionListHeader({ title, onBack, onCreate }) {
   const back = (0, import_react50.useRef)(null);
   (0, import_react50.useEffect)(() => {
     back.current?.focus({ preventScroll: true });
@@ -56310,7 +56310,8 @@ function SessionListHeader({ title, onBack }) {
     "div",
     { className: "bt-session-list-head" },
     (0, import_react50.createElement)("button", { ref: back, type: "button", className: "bt-round", "aria-label": t("Back"), title: t("Back"), onClick: onBack }, (0, import_react50.createElement)(ChevronLeftIcon)),
-    (0, import_react50.createElement)("span", { className: "bt-session-list-title" }, title)
+    (0, import_react50.createElement)("h2", { className: "bt-session-list-title" }, title),
+    onCreate ? (0, import_react50.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New session"), title: t("New session"), onClick: onCreate }, (0, import_react50.createElement)(PlusIcon)) : null
   );
 }
 function ArchivedSessionActions({ id, title, readOnly, disabled, canDelete, onRestore, onDeleted, onError }) {
@@ -56447,8 +56448,8 @@ var waitingFor = (roster, waits) => {
   const names = [...(waits?.bots ?? []).map((id) => roster.byId[id]?.name), ...(waits?.rooms ?? []).map((id) => roster.roomsById[id]?.name)].filter(Boolean);
   return names.length === 0 ? "" : t("Waiting for {names}", { names: names.join(t(" and ")) });
 };
-var sameBotRow = (a, b2) => a.bot === b2.bot && a.wide === b2.wide && a.marked === b2.marked && a.actions === b2.actions && a.onDragStart === b2.onDragStart && a.useSessions === b2.useSessions && a.useBotCompletions === b2.useBotCompletions && a.useSessionStatus === b2.useSessionStatus && a.useSessionRetainInfo === b2.useSessionRetainInfo && a.useActivity === b2.useActivity && a.useWork === b2.useWork && a.roster.mainBotId === b2.roster.mainBotId && a.roster.mainBotIds === b2.roster.mainBotIds && a.roster.byId === b2.roster.byId && a.roster.roomsById === b2.roster.roomsById && a.roster.exchangeTurns === b2.roster.exchangeTurns && a.roster.botTails?.[a.bot.id]?.preview === b2.roster.botTails?.[b2.bot.id]?.preview && a.roster.inbox === b2.roster.inbox;
-var BotRow = memo(function BotRow2({ bot, roster, actions, useSessions, useBotCompletions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, wide, marked: marked2, onDragStart }) {
+var sameBotRow = (a, b2) => a.bot === b2.bot && a.wide === b2.wide && a.compact === b2.compact && a.marked === b2.marked && a.actions === b2.actions && a.onDragStart === b2.onDragStart && a.useSessions === b2.useSessions && a.useBotCompletions === b2.useBotCompletions && a.useSessionStatus === b2.useSessionStatus && a.useSessionRetainInfo === b2.useSessionRetainInfo && a.useActivity === b2.useActivity && a.useWork === b2.useWork && a.roster.mainBotId === b2.roster.mainBotId && a.roster.mainBotIds === b2.roster.mainBotIds && a.roster.byId === b2.roster.byId && a.roster.roomsById === b2.roster.roomsById && a.roster.exchangeTurns === b2.roster.exchangeTurns && a.roster.botTails?.[a.bot.id]?.preview === b2.roster.botTails?.[b2.bot.id]?.preview && a.roster.inbox === b2.roster.inbox;
+var BotRow = memo(function BotRow2({ bot, roster, actions, useSessions, useBotCompletions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, wide, marked: marked2, onDragStart, compact: compact2 = false }) {
   const id = bot.id;
   const part = currentPart(bot);
   const livePreview = useSessions((list) => previewOf(list, part, roster.exchangeTurns[part]));
@@ -56490,7 +56491,7 @@ var BotRow = memo(function BotRow2({ bot, roster, actions, useSessions, useBotCo
   };
   const pinned = bot.pinned === true && !tile;
   const label = [bot.name, main ? t("Main Bot") : "", pinned ? t("Pinned") : "", running || away ? t("Working") : "", waitsFor, waitLine || deferredWaitLine || "", unread ? t("Unread activity") : ""].filter(Boolean).join(", ");
-  if (tile && wide) {
+  if (tile && wide && !compact2) {
     return (0, import_react51.createElement)("div", { className: "bt-tile-wrap" }, (0, import_react51.createElement)(
       "button",
       {
@@ -56513,7 +56514,7 @@ var BotRow = memo(function BotRow2({ bot, roster, actions, useSessions, useBotCo
     "button",
     {
       type: "button",
-      className: "bt-row",
+      className: compact2 ? "bt-row bt-session-main-bot" : "bt-row",
       "aria-label": label,
       "aria-current": active ? "page" : void 0,
       "data-bot-id": id,
@@ -56524,13 +56525,13 @@ var BotRow = memo(function BotRow2({ bot, roster, actions, useSessions, useBotCo
       onClick: () => actions.openSession(id),
       onContextMenu
     },
-    (0, import_react51.createElement)(BotAvatar, { bot, size: wide ? 36 : 44, state, main }),
+    (0, import_react51.createElement)(BotAvatar, { bot, size: compact2 ? 28 : wide ? 36 : 44, state, main }),
     pinned && !wide ? (0, import_react51.createElement)(PinMark) : null,
     wide ? (0, import_react51.createElement)(
       "span",
       { className: "bt-row-body" },
       (0, import_react51.createElement)("span", { className: "bt-row-name" }, (0, import_react51.createElement)("span", { className: "bt-row-title" }, bot.name), bot.engine ? (0, import_react51.createElement)(AgentBadge, { engine: bot.engine }) : null, pinned ? (0, import_react51.createElement)(PinMark) : null),
-      waitLine ? (0, import_react51.createElement)("span", { className: "bt-row-preview bt-row-preview-wait" }, waitLine) : runningLine ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, runningLine) : awayLine ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, awayLine) : deferredWaitLine ? (0, import_react51.createElement)("span", { className: "bt-row-preview bt-row-preview-wait" }, deferredWaitLine) : waitsFor ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, waitsFor) : preview ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, preview) : null
+      waitLine ? (0, import_react51.createElement)("span", { className: "bt-row-preview bt-row-preview-wait" }, waitLine) : runningLine ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, runningLine) : awayLine ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, awayLine) : deferredWaitLine ? (0, import_react51.createElement)("span", { className: "bt-row-preview bt-row-preview-wait" }, deferredWaitLine) : waitsFor ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, waitsFor) : preview && !compact2 ? (0, import_react51.createElement)("span", { className: "bt-row-preview" }, preview) : null
     ) : null,
     wide && alert && !active ? (0, import_react51.createElement)("span", { className: "bt-unread bt-unread-wait", "aria-hidden": true }) : wide && unread && !active ? (0, import_react51.createElement)("span", { className: "bt-unread", "aria-hidden": true }) : !wide && !active && (alert || unread) ? (0, import_react51.createElement)("span", { className: `bt-dot${alert ? " bt-dot-wait" : ""}`, "aria-hidden": true }) : null
   );
@@ -56733,15 +56734,14 @@ function AgentSessionList({ agent, actions, useSessions, useSessionStatus, useUi
   return (0, import_react51.createElement)(
     import_react51.Fragment,
     null,
-    (0, import_react51.createElement)(SessionListHeader, { key: "sessions", title: name, onBack }),
-    (0, import_react51.createElement)(
-      "button",
-      { type: "button", className: "bt-agent-sub-row bt-agent-new", disabled: Boolean(roster.readOnly), onClick: () => {
+    (0, import_react51.createElement)(SessionListHeader, {
+      key: "sessions",
+      title: name,
+      onBack,
+      onCreate: roster.readOnly ? void 0 : () => {
         void actions.newAgentSession(agent.id).catch((error) => actions.reportError(error, "agent-session"));
-      } },
-      (0, import_react51.createElement)(PlusIcon),
-      (0, import_react51.createElement)("span", { className: "bt-agent-sub-title" }, t("New session"))
-    ),
+      }
+    }),
     sessions.map((session) => (0, import_react51.createElement)(AgentSessionRow, {
       key: session.id,
       session,
@@ -56749,11 +56749,11 @@ function AgentSessionList({ agent, actions, useSessions, useSessionStatus, useUi
       actions,
       renaming: renaming === session.id
     })),
-    Object.keys(agent.archived ?? {}).length > 0 ? (0, import_react51.createElement)("button", {
+    Object.keys(agent.archived ?? {}).length > 0 ? (0, import_react51.createElement)("div", { className: "bt-session-list-footer" }, (0, import_react51.createElement)("button", {
       type: "button",
       className: "bt-agent-sub-row bt-agent-new",
       onClick: () => setShowArchived(true)
-    }, (0, import_react51.createElement)(ArchiveIcon), (0, import_react51.createElement)("span", { className: "bt-agent-sub-title" }, t("Archived sessions")), (0, import_react51.createElement)(ChevronRightIcon)) : null
+    }, (0, import_react51.createElement)(ArchiveIcon), (0, import_react51.createElement)("span", { className: "bt-agent-sub-title" }, t("Archived sessions")), (0, import_react51.createElement)(ChevronRightIcon))) : null
   );
 }
 function renderSidebarEntry(entry, rowProps, markedUnread, onDragStart) {
@@ -57594,7 +57594,7 @@ function TeamSidebar(props) {
         }
       },
       sessionGroup ? null : props.renderPluginRows?.(wideContent),
-      wideContent ? main ? (0, import_react51.createElement)(BotRow, { ...rowProps, bot: main, marked: markedUnread[main.id] === true }) : roster.ready ? null : bootFailed ? (0, import_react51.createElement)(BootFailed, { actions }) : (0, import_react51.createElement)("div", { className: "bt-hint" }, t("Setting up your Main Bot…")) : null,
+      wideContent ? main ? (0, import_react51.createElement)(BotRow, { ...rowProps, bot: main, compact: Boolean(sessionGroup), marked: markedUnread[main.id] === true }) : roster.ready ? null : bootFailed ? (0, import_react51.createElement)(BootFailed, { actions }) : (0, import_react51.createElement)("div", { className: "bt-hint" }, t("Setting up your Main Bot…")) : null,
       sessionGroup ? (0, import_react51.createElement)(AgentSessionList, { ...rowProps, key: sessionGroup.id, agent: sessionGroup, onBack: closeSessionGroup }) : (0, import_react51.createElement)(
         import_react51.Fragment,
         null,
@@ -58144,9 +58144,15 @@ var SIDEBAR_CSS = `
 .bt-agent-ava{flex:none;width:36px;height:36px;border-radius:50%;corner-shape:round;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:var(--bt-ink)}
 .bt-rail .bt-agent-group-mark{position:absolute;inset-inline-end:6px;inset-block-start:6px}
 .bt-session-group-next{display:inline-flex;flex:none;color:var(--bt-ink-3)}
-.bt-session-list-head{display:flex;align-items:center;min-height:36px;gap:4px;margin-bottom:4px}
-.bt-session-list-head .bt-round{flex:none}
-.bt-session-list-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--bt-ink);font-size:13px;font-weight:650}
+.bt-row.bt-session-main-bot{gap:8px;min-height:40px;padding:5px 8px;border-radius:8px}
+.bt-session-main-bot .bt-row-name{font-size:13px;font-weight:500}
+.bt-session-list-head{display:flex;align-items:center;min-height:36px;gap:4px;margin:4px 0 3px;padding:2px 2px 4px;border-bottom:1px solid var(--bt-line)}
+.bt-session-list-head .bt-round{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--bt-ink-2)}
+.bt-session-list-head .bt-round:hover{background:var(--bt-hover);color:var(--bt-ink)}
+.bt-session-list-head .bt-round:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
+.bt-session-list-title{flex:1;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--bt-ink);font-size:14px;font-weight:650}
+.bt-session-list-footer{margin-top:6px;padding-top:4px;border-top:1px solid var(--bt-line)}
+.bt-session-list-footer .bt-agent-new{color:var(--bt-ink-2)}
 .bt-session-delete-dialog{width:min(380px,calc(100vw - 36px));box-sizing:border-box;padding:18px;border:1px solid var(--bt-line);border-radius:16px;background:var(--bt-card);color:var(--bt-ink);box-shadow:var(--bt-glass-shadow)}
 .bt-session-delete-dialog::backdrop{background:var(--bt-palette-scrim)}
 .bt-session-delete-title{font-weight:650}
