@@ -1189,9 +1189,9 @@ export function TeamSidebar(props) {
       onDragEnd: () => { setDragId(null); setDropTarget(null) },
       onDragLeave: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDropTarget(null) },
     },
-      sessionGroup ? h(AgentSessionList, { ...rowProps, key: sessionGroup.id, agent: sessionGroup, onBack: closeSessionGroup }) : h(Fragment, null,
-      props.renderPluginRows?.(wideContent),
+      sessionGroup ? null : props.renderPluginRows?.(wideContent),
       wideContent ? (main ? h(BotRow, { ...rowProps, bot: main, marked: markedUnread[main.id] === true }) : roster.ready ? null : bootFailed ? h(BootFailed, { actions }) : h('div', { className: 'bt-hint' }, t('Setting up your Main Bot…'))) : null,
+      sessionGroup ? h(AgentSessionList, { ...rowProps, key: sessionGroup.id, agent: sessionGroup, onBack: closeSessionGroup }) : h(Fragment, null,
       sections.length > 0 && wideContent
         ? h('div', {
             className: 'bt-sec-ungrouped',

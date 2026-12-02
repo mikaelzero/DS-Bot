@@ -623,14 +623,17 @@ async function checkBotBasedSession(evaluate, until, botId) {
   }
   const group = "document.querySelector('.bt-agent > button[data-agent-id]')"
   const back = "document.querySelector('.bt-session-list-head button')"
+  const mainBot = `document.querySelector(${JSON.stringify(`.bt-list [data-bot-id="${botId}"]`)})`
   await until(group, 'the DSH Agent group in the primary list', 10_000)
   await evaluate(`${group}.click()`)
-  await until(`!${group} && ${back} && document.querySelector('.bt-agent-sub-row[aria-current="page"]')`, 'the next-level session list', 10_000)
+  await until(`!${group} && ${back} && ${mainBot} && document.querySelector('.bt-agent-sub-row[aria-current="page"]')`, 'the next-level session list with the Main Bot', 10_000)
   await evaluate(`${back}.click()`)
   await until(`${group} && !${back} && document.querySelector('main[data-classic]')`, 'the primary list while the chat stays open', 10_000)
   await evaluate(`${group}.click()`)
   await until(`${back} && document.querySelector('.bt-agent-sub-row[aria-current="page"]')`, 'the same Agent session to reappear in the list', 10_000)
-  console.log('check-packed: created a blank DSH Agent session and navigated between the sidebar list levels')
+  await evaluate(`${mainBot}.click()`)
+  await until(`${mainBot}?.getAttribute('aria-current') === 'page' && ${back}`, 'the Main Bot chat to open while the session list stays visible', 10_000)
+  console.log('check-packed: navigated between the sidebar list levels and opened the Main Bot from the session list')
 }
 
 async function checkComputerHelper(evaluate, until) {

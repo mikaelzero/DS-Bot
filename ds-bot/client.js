@@ -57593,11 +57593,11 @@ function TeamSidebar(props) {
           if (!event.currentTarget.contains(event.relatedTarget)) setDropTarget(null);
         }
       },
+      sessionGroup ? null : props.renderPluginRows?.(wideContent),
+      wideContent ? main ? (0, import_react51.createElement)(BotRow, { ...rowProps, bot: main, marked: markedUnread[main.id] === true }) : roster.ready ? null : bootFailed ? (0, import_react51.createElement)(BootFailed, { actions }) : (0, import_react51.createElement)("div", { className: "bt-hint" }, t("Setting up your Main Bot…")) : null,
       sessionGroup ? (0, import_react51.createElement)(AgentSessionList, { ...rowProps, key: sessionGroup.id, agent: sessionGroup, onBack: closeSessionGroup }) : (0, import_react51.createElement)(
         import_react51.Fragment,
         null,
-        props.renderPluginRows?.(wideContent),
-        wideContent ? main ? (0, import_react51.createElement)(BotRow, { ...rowProps, bot: main, marked: markedUnread[main.id] === true }) : roster.ready ? null : bootFailed ? (0, import_react51.createElement)(BootFailed, { actions }) : (0, import_react51.createElement)("div", { className: "bt-hint" }, t("Setting up your Main Bot…")) : null,
         sections.length > 0 && wideContent ? (0, import_react51.createElement)("div", {
           className: "bt-sec-ungrouped",
           "data-dragging": dragId ? "true" : void 0,

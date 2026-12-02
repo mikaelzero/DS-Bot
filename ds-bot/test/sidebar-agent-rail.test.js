@@ -47,7 +47,13 @@ const classes = node => String(node.props?.className ?? '').split(' ')
 function mountSidebar(wide, byId = { session: {} }, statuses = new Map(), overrides = {}) {
   const ids = Object.keys(byId)
   const agent = { id: 'agent', name: 'DSH Agent', sessions: ids, createdAt: 3 }
-  const roster = { bots: [], rooms: [], agents: [agent], byId: {}, roomsById: {}, ready: true }
+  const mainBot = { id: 'chief', name: 'Chief' }
+  const teammate = { id: 'writer', name: 'Writer' }
+  const roster = {
+    bots: [mainBot, teammate], rooms: [], agents: [agent],
+    byId: { chief: mainBot, writer: teammate }, roomsById: {},
+    agentOf: Object.fromEntries(ids.map(id => [id, agent.id])), mainBotId: mainBot.id, ready: true,
+  }
   const actions = Object.fromEntries(['openSession', 'openAgent', 'openAgentSession', 'newAgentSession', 'openMenu', 'toggleSidebar'].map(name => [name, () => {}]))
   Object.assign(actions, overrides)
   const slots = []
@@ -86,11 +92,14 @@ test('on the rail the DSH Agent wrapper holds only the icon row, so the list can
 
 test('the group opens a second-level list and Back returns to the root', () => {
   const view = mountSidebar(true)
+  const botRows = tree => walk(tree, node => node.type?.name === 'BotRow').map(node => node.props.bot.id)
   assert.equal(sessionList(view.render()), undefined)
+  assert.deepEqual(botRows(view.render()), ['chief', 'writer'])
   assert.deepEqual(walk(view.row(), node => classes(node).includes('bt-agent-sub-row')), [])
   groupButton(view.row()).props.onClick()
   const list = sessionList(view.render())
   assert.ok(list)
+  assert.deepEqual(botRows(view.render()), ['chief'])
   assert.equal(walk(view.render(), node => node.type?.name === 'AgentRow').length, 0)
   const contents = list.type(list.props)
   assert.equal(walk(contents, node => classes(node).includes('bt-agent-new')).length, 1)
@@ -98,6 +107,7 @@ test('the group opens a second-level list and Back returns to the root', () => {
   header.props.onBack()
   assert.equal(sessionList(view.render()), undefined)
   assert.ok(groupButton(view.row()))
+  assert.deepEqual(botRows(view.render()), ['chief', 'writer'])
 })
 
 test('the rail opens the drawer when entering a session group', () => {
