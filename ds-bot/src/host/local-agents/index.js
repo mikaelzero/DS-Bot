@@ -376,7 +376,8 @@ export function install(rt, { probeSignIn: checkSignIn = probeSignIn, probeVersi
       }
       rt.renewMemory?.(sessionId)
     },
-    switchOnResumeLost: sessionId => rt.isBotSession?.(sessionId) === true && rt.readOnly?.() === undefined,
+    switchOnResumeLost: sessionId => Boolean(rt.agentSessionSource?.(sessionId)?.localEngine)
+      || (rt.isBotSession?.(sessionId) === true && rt.readOnly?.() === undefined),
     cwdFor: async (sessionId, session) => {
       try {
         if (session === undefined && rt.readSessionHeader !== undefined) {

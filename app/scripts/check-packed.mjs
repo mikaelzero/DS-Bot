@@ -614,6 +614,8 @@ async function checkBotBasedSession(evaluate, until, botId) {
   await evaluate(`${option('新会话')}.click()`)
   await until(option('Chief'), 'the source Bot choice', 10_000)
   await evaluate(`${option('Chief')}.click()`)
+  await until(option('DeepSeek Harness'), 'the DSH engine choice', 10_000)
+  await evaluate(`${option('DeepSeek Harness')}.click()`)
   await until(`fetch('api/bot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'state', payload: {} }) }).then(r => r.json()).then(r => r.value.agents.some(agent => agent.sessions.some(id => id !== ${JSON.stringify(botId)} && agent.sourceNames?.[id] === 'Chief')))`, 'the Bot-based Agent session', 15_000)
   await until("document.querySelector('main[data-classic]') && !document.querySelector('.bt-newchat')", 'the Agent conversation', 10_000)
   if (await evaluate("document.querySelector('main[data-classic]').innerText.includes('packaged app check')")) {

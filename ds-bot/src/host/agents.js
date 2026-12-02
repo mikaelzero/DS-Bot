@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { AGENT_NAME, AGENT_SESSION_TITLE_MAX } from './constants.js'
 import { splitRef } from './text.js'
+import { SESSION_ENGINES } from '../shared/session-engines.js'
 
 export function install(rt) {
   const { ctx, state } = rt
@@ -49,14 +50,29 @@ export function install(rt) {
     ...(sources ? { sourceNames: Object.fromEntries(Object.entries(sources).map(([id, source]) => [id, source.name])) } : {}),
   }))
 
-  async function createAgentSessionFromBot(botId) {
+  async function createAgentSessionFromBot(botId, engine = 'dsh') {
     writeCheck()
     const original = rt.own(state.bots, botId)
     if (original === undefined) throw new Error('Unknown Bot')
     if (original.private === true) throw new Error(`${original.name} is private, so its configuration cannot be copied`)
+    const selected = SESSION_ENGINES.find(option => option.id === engine)
+    if (selected === undefined) throw new Error('Unknown session engine')
+    const localEngine = engine === 'dsh' ? undefined : engine
+    if (localEngine !== undefined && !rt.isLocalAgentAvailable?.(localEngine)) {
+      throw new Error(`${selected.name} is not available on this host`)
+    }
     const bot = { ...original }
-    if (rt.isLocalAgentRef?.(bot.model ?? bot.appliedModel)) throw new Error('Choose a Bot that runs on a model')
-    const ref = await rt.desiredModel(bot)
+    const sourceModel = bot.model ?? bot.appliedModel
+    if (localEngine !== undefined && splitRef(sourceModel)?.provider !== localEngine) {
+      bot.model = `${localEngine}/default`
+      delete bot.effort
+    } else if (localEngine === undefined && rt.isLocalAgentRef?.(sourceModel)) {
+      delete bot.model
+      delete bot.appliedModel
+      delete bot.effort
+      delete bot.agentPreset
+    }
+    const ref = localEngine === undefined ? await rt.desiredModel(bot) : bot.model ?? sourceModel
     const sessionId = await rt.createSession(undefined, { dir: bot.workDir, bot })
     try {
       if (ref !== undefined) {
@@ -66,7 +82,10 @@ export function install(rt) {
         await rt.selectSessionModel(sessionId, { ...splitRef(ref), ...(effort === undefined ? {} : { reasoningEffort: effort }) }, { modelScope })
       }
       await rt.applyPermission(bot, sessionId)
-      const source = { name: bot.name, role: bot.role, instructions: bot.instructions, extraDirs: [...(bot.extraDirs ?? [])] }
+      const source = {
+        name: bot.name, role: bot.role, instructions: bot.instructions,
+        ...(localEngine === undefined ? { extraDirs: [...(bot.extraDirs ?? [])] } : { localEngine }),
+      }
       let agent
       const store = () => {
         agent.sessions.push(sessionId)
@@ -292,7 +311,7 @@ export function install(rt) {
     agentOf, agentById, agentsView, agentSessionSource, renameAgentSession,
     addAgent: preset => changeAgent(() => addAgent(preset)),
     createAgentSession: (...args) => changeAgent(() => createAgentSession(...args)),
-    createAgentSessionFromBot: botId => changeAgent(() => createAgentSessionFromBot(botId)),
+    createAgentSessionFromBot: (...args) => changeAgent(() => createAgentSessionFromBot(...args)),
     adoptAgentSession: (...args) => changeAgent(() => adoptAgentSession(...args)),
     archiveAgentSession: (...args) => changeAgent(() => archiveAgentSession(...args)),
     restoreAgentSession: (...args) => changeAgent(() => restoreAgentSession(...args)),

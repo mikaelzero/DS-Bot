@@ -1062,7 +1062,7 @@ export function install(rt) {
           return ok({ sessionId: await rt.createAgentSession(body.agentId, body.workspaceId, body.agentPreset) })
         case 'agent-session-from-bot':
           await rt.load()
-          return ok({ sessionId: await rt.createAgentSessionFromBot(body.botId) })
+          return ok({ sessionId: await rt.createAgentSessionFromBot(body.botId, body.engine) })
         case 'agent-adopt':
           await rt.load()
           return ok({ sessionId: await rt.adoptAgentSession(body.agentId, body.sessionId) })

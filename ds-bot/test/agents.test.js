@@ -159,6 +159,42 @@ test('creating from a Bot adds a fresh DSH Agent session with its own saved inst
   assert.deepEqual((await call('state', {})).value.agents[0].sessions, [session.sessionId])
 })
 
+test('creating from a Bot can select a native engine without copying its chat', async (t) => {
+  const team = structuredClone(TEAM)
+  Object.assign(team.bots.m1, { instructions: 'Follow the project style.', model: 'local-codex-cli/gpt-5.1-codex', effort: 'high' })
+  const { call, stop, created, ctx } = start(team)
+  t.after(stop)
+  await call('state', {})
+  const codex = 'local-codex-cli'
+  const claude = 'local-claude-code'
+  rt.isLocalAgentAvailable = engine => engine === codex
+  ctx.sessionController.fork = () => assert.fail('creating from a Bot must never fork its chat')
+  const configuredModels = []
+  rt.desiredModel = async bot => bot.model
+  rt.desiredEffort = async bot => bot.effort
+  rt.selectSessionModel = async (id, model) => { configuredModels.push([id, model]) }
+
+  const create = (engine) => call('agent-session-from-bot', { botId: 'm1', engine })
+  assert.equal((await create('invalid')).error.message, 'Unknown session engine')
+  assert.match((await create(claude)).error.message, /Claude Code is not available/)
+  assert.equal(created.length, 0)
+  const codexId = (await create(codex)).value.sessionId
+  rt.isLocalAgentAvailable = () => true
+  const claudeId = (await create(claude)).value.sessionId
+  const dshId = (await create('dsh')).value.sessionId
+  assert.deepEqual(configuredModels, [
+    [codexId, { provider: codex, model: 'gpt-5.1-codex', reasoningEffort: 'high' }],
+    [claudeId, { provider: claude, model: 'default' }],
+  ])
+  for (const [id, engine] of [[codexId, codex], [claudeId, claude], [dshId, undefined]]) {
+    assert.equal(rt.agentSessionSource(id).localEngine, engine)
+    assert.match(ctx.sections.get('bot-identity').text({ agent: { id } }), /Follow the project style/)
+    assert.equal(rt.isBotSession(id), false)
+  }
+  assert.equal(created.length, 3)
+  assert.equal(rt.botOf('m1').model, 'local-codex-cli/gpt-5.1-codex')
+})
+
 test('agent-chat pages the newest Session of the DSH Agent and refuses an unknown one', async (t) => {
   const { call, stop, ctx } = start(TEAM)
   t.after(stop)

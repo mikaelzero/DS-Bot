@@ -634,8 +634,8 @@ export function createTeam() {
         }
       })
     },
-    addAgentSessionFromBot: async (botId) => {
-      const { sessionId } = await after(call('agent-session-from-bot', { botId }))
+    addAgentSessionFromBot: async (botId, engine) => {
+      const { sessionId } = await after(call('agent-session-from-bot', { botId, engine }))
       editRow(sessionId, row => ({ ...row, id: sessionId, updatedAt: Date.now(), blank: true }))
       actions.openAgentSession(sessionId)
       void refreshClassicSessions()

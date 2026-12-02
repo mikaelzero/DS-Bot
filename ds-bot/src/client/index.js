@@ -640,8 +640,8 @@ export function apply(ctx) {
       setPlain(true)
       show(sessionId)
     },
-    addAgentSessionFromBot: async (botId) => {
-      const { sessionId } = await after(call('agent-session-from-bot', { botId }))
+    addAgentSessionFromBot: async (botId, engine) => {
+      const { sessionId } = await after(call('agent-session-from-bot', { botId, engine }))
       actions.openAgentSession(sessionId)
     },
     addAgent: async () => {
