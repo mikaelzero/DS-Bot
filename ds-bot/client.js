@@ -56676,7 +56676,7 @@ var RoomRow = memo(function RoomRow2({ room: room2, roster, actions, useSessions
   );
 }, sameRoomRow, "RoomRow");
 var agentSessionTitle = (session) => session.title === "" ? t("New session") : session.title;
-function AgentSessionRow({ session, agent, actions, renaming }) {
+function AgentSessionRow({ session, agent, actions, renaming, readOnly }) {
   const input = (0, import_react52.useRef)(null);
   (0, import_react52.useLayoutEffect)(() => {
     if (!renaming) return;
@@ -56723,7 +56723,7 @@ function AgentSessionRow({ session, agent, actions, renaming }) {
       className: "bt-agent-sub-row",
       "aria-current": session.active ? "page" : void 0,
       onClick: () => actions.openAgentSession(session.id),
-      onContextMenu: (event) => {
+      onContextMenu: readOnly ? void 0 : (event) => {
         event.preventDefault();
         event.stopPropagation();
         actions.openMenu({ kind: "agent-session", id: session.id, agentId: agent.id, x: event.clientX, y: event.clientY });
@@ -56770,7 +56770,7 @@ function useAgentSessions(agent, useSessions, useSessionStatus) {
     }));
   }, [info, statusInfo]);
 }
-function AgentRow({ agent, actions, useSessions, useSessionStatus, wide, marked: marked2, onDragStart, openSessionGroup }) {
+function AgentRow({ agent, actions, useSessions, useSessionStatus, wide, marked: marked2, onDragStart, openSessionGroup, roster }) {
   const sessions = useAgentSessions(agent, useSessions, useSessionStatus);
   const active = sessions.some((session) => session.active);
   const running = sessions.some((session) => session.running);
@@ -56794,7 +56794,7 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, wide, marked:
         draggable: wide && onDragStart ? true : void 0,
         onDragStart: wide && onDragStart ? (event) => onDragStart(event, agent.id) : void 0,
         onClick: () => openSessionGroup(agent.id),
-        onContextMenu: (event) => {
+        onContextMenu: roster.readOnly ? void 0 : (event) => {
           event.preventDefault();
           actions.openMenu({ kind: "agent", id: agent.id, x: event.clientX, y: event.clientY });
         }
@@ -56833,7 +56833,8 @@ function AgentSessionList({ agent, actions, useSessions, useSessionStatus, useUi
         session,
         agent,
         actions,
-        renaming: renaming === session.id
+        renaming: renaming === session.id && !roster.readOnly,
+        readOnly: roster.readOnly
       })),
       (0, import_react52.createElement)(SessionListArchive, { onOpen: () => setShowArchived(true) })
     )
@@ -58274,7 +58275,7 @@ var SIDEBAR_CSS = `
 .bt-sec-head:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
 .bt-sec-chev{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;flex:none;color:var(--bt-ink-3);transition:transform ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing},color .12s ease}
 .bt-sec-head-wrap:hover .bt-sec-chev{color:var(--bt-ink-2)}
-.bt-sec[data-collapsed=false] .bt-sec-chev,.bt-agent > .bt-row[aria-expanded=true] .bt-sec-chev{transform:rotate(90deg)}
+.bt-sec[data-collapsed=false] .bt-sec-chev{transform:rotate(90deg)}
 .bt-sec-chev svg{width:12px;height:12px}
 .bt-sec-dot{width:6px;height:6px;border-radius:50%;corner-shape:round;flex:none}
 .bt-sec-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
@@ -80314,6 +80315,7 @@ function AgentSessionDraft({ target, roster, paneLeft, actions }) {
   const [error, setError] = (0, import_react96.useState)("");
   const filePicker = (0, import_react96.useRef)(null);
   const sending = (0, import_react96.useRef)(false);
+  const staged = (0, import_react96.useRef)(/* @__PURE__ */ new WeakMap());
   const close = () => actions.closeNewChat();
   useEscape(close, !busy);
   const readOnly = Boolean(roster.readOnly);
@@ -80339,12 +80341,19 @@ function AgentSessionDraft({ target, roster, paneLeft, actions }) {
       }
       if (total > maxBatch) throw sizeError(maxBatch);
       for (const { file, image } of picked) {
-        const data = base64Of(new Uint8Array(await file.arrayBuffer()));
-        if (image) images.push((await actions.stageImage(file.type, data, file.name)).id);
-        else attachments.push((await actions.stageFile(file.name, data, file.type)).id);
+        let id = staged.current.get(file);
+        if (id === void 0) {
+          const data = base64Of(new Uint8Array(await file.arrayBuffer()));
+          const receipt = image ? await actions.stageImage(file.type, data, file.name) : await actions.stageFile(file.name, data, file.type);
+          id = receipt.id;
+          staged.current.set(file, id);
+        }
+        if (image) images.push(id);
+        else attachments.push(id);
       }
       await actions.submitAgentDraft(target, text.trim(), { images, files: attachments });
     } catch (failure) {
+      if (failure?.code === "bot/stale") staged.current = /* @__PURE__ */ new WeakMap();
       setError(failure?.message ?? String(failure));
     } finally {
       sending.current = false;
@@ -86250,7 +86259,7 @@ function apply(ctx) {
       if (agent === void 0) return;
       const list = ctx.sessions.list.getSnapshot();
       const latest = latestAgentSession(agentId, list);
-      if (latest === void 0) return actions.newAgentSession(agentId);
+      if (latest === void 0) return actions.openAgentDraft(agentId);
       actions.openAgentSession(latest);
     },
     newAgentSession: async (agentId) => {
