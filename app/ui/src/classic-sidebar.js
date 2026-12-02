@@ -4,7 +4,7 @@
 import { createElement as h, Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FishLogo } from '../../../ds-bot/src/client/dsh-primitives.js'
 import { AgentBadge } from '../../../ds-bot/src/client/agent-badge.js'
-import { ArchivedSessionList, SessionListHeader } from '../../../ds-bot/src/client/session-archive.js'
+import { ArchivedSessionList, SessionListBack } from '../../../ds-bot/src/client/session-archive.js'
 import { t } from '../../../ds-bot/src/client/i18n.js'
 import { ArchiveIcon, CheckIcon, ChevronRightIcon, DotsIcon, FolderIcon, PencilIcon, PlusIcon, SidebarIcon, SpinnerIcon } from '../../../ds-bot/src/client/icons.js'
 import { relativeShort } from '../../../ds-bot/src/client/text.js'
@@ -180,19 +180,20 @@ function ClassicSessionList({ agent, actions, readOnly, useSessions, useSessionS
     h(ChevronRightIcon))
   }
   if (showArchived) return h(Fragment, null,
-    h(SessionListHeader, { key: 'archive', title: t('Archived sessions'), onBack: () => setShowArchived(false) }),
+    h(SessionListBack, { key: 'archive', onBack: () => setShowArchived(false) }),
     h(ArchivedSessionList, { agent, actions, readOnly }))
   return h(Fragment, null,
-    h(SessionListHeader, {
-      key: 'sessions', title: agent.name, onBack,
-      onCreate: readOnly ? undefined : () => { void actions.newAgentSession(agent.id).catch(error => actions.reportError?.(error, 'agent-session')) },
-    }),
+    h(SessionListBack, { key: 'sessions', onBack }),
+    h('button', {
+      type: 'button', className: 'bt-agent-sub-row bt-agent-new', disabled: readOnly,
+      onClick: () => { void actions.newAgentSession(agent.id).catch(error => actions.reportError?.(error, 'agent-session')) },
+    }, h(PlusIcon), h('span', { className: 'bt-agent-sub-title' }, t('New session'))),
     sessions.map(session => h(ClassicSessionRow, {
       key: session.id, session, agent, actions, renaming: renaming === session.id, readOnly,
     })),
-    hasArchive ? h('div', { className: 'bt-session-list-footer' }, h('button', {
+    hasArchive ? h('button', {
       type: 'button', className: 'bt-agent-sub-row bt-agent-new', onClick: () => setShowArchived(true),
-    }, h(ArchiveIcon), h('span', { className: 'bt-agent-sub-title' }, t('Archived sessions')), h(ChevronRightIcon))) : null)
+    }, h(ArchiveIcon), h('span', { className: 'bt-agent-sub-title' }, t('Archived sessions')), h(ChevronRightIcon)) : null)
 }
 
 export function ClassicSidebar({ useRoster, useSessions, useSessionStatus, useUi, actions, wide, pluginRows }) {

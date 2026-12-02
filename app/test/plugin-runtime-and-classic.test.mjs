@@ -840,7 +840,7 @@ test('ClassicSidebar keeps native sessions in their own engine group', () => {
   assert.equal(findAll(sidebar(), node => node.props?.role === 'listitem').length, 0)
   groups[0].props.onClick()
   assert.deepEqual(findAll(sidebar(), node => node.props?.role === 'listitem').map(node => node.props['data-session-id']), ['codex-chat'])
-  findAll(sidebar(), node => node.props?.['aria-label'] === 'Back')[0].props.onClick()
+  findAll(sidebar(), node => String(node.props?.className).split(' ').includes('bt-session-list-back'))[0].props.onClick()
   assert.equal(findAll(sidebar(), node => node.props?.['data-agent-id']).length, 3)
   assert.deepEqual(visibleClassicSessions(roster, byId).map(entry => entry.id), ['dsh-chat', 'codex-chat', 'claude-chat'])
 })

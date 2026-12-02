@@ -622,8 +622,8 @@ async function checkBotBasedSession(evaluate, until, botId) {
     throw new Error('the Bot-based session displays the source chat history')
   }
   const group = "document.querySelector('.bt-agent > button[data-agent-id]')"
-  const back = "document.querySelector('.bt-session-list-head button')"
-  const mainBot = `document.querySelector(${JSON.stringify(`.bt-list [data-bot-id="${botId}"]`)})`
+  const back = "document.querySelector('button.bt-session-list-back')"
+  const mainBot = `document.querySelector(${JSON.stringify(`.bt-list button.bt-tile[data-bot-id="${botId}"]`)})`
   await until(group, 'the DSH Agent group in the primary list', 10_000)
   await evaluate(`${group}.click()`)
   await until(`!${group} && ${back} && ${mainBot} && document.querySelector('.bt-agent-sub-row[aria-current="page"]')`, 'the next-level session list with the Main Bot', 10_000)

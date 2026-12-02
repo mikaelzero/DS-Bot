@@ -1,7 +1,7 @@
 import { createElement as h, Fragment, useEffect, useRef, useState } from 'react'
 import { call } from './api.js'
 import { hostText, t } from './i18n.js'
-import { ChevronLeftIcon, PlusIcon } from './icons.js'
+import { ChevronLeftIcon } from './icons.js'
 import { useEscape } from './overlay-hooks.js'
 
 // dsh-session-manager exposes a single-use preview token to authenticated clients.
@@ -37,13 +37,11 @@ export function useArchivedSessionDeletion(sessionId) {
   return sessionId !== undefined && checked === sessionId
 }
 
-export function SessionListHeader({ title, onBack, onCreate }) {
+export function SessionListBack({ onBack }) {
   const back = useRef(null)
   useEffect(() => { back.current?.focus({ preventScroll: true }) }, [])
-  return h('div', { className: 'bt-session-list-head' },
-    h('button', { ref: back, type: 'button', className: 'bt-round', 'aria-label': t('Back'), title: t('Back'), onClick: onBack }, h(ChevronLeftIcon)),
-    h('h2', { className: 'bt-session-list-title' }, title),
-    onCreate ? h('button', { type: 'button', className: 'bt-round', 'aria-label': t('New session'), title: t('New session'), onClick: onCreate }, h(PlusIcon)) : null)
+  return h('button', { ref: back, type: 'button', className: 'bt-agent-sub-row bt-agent-new bt-session-list-back', onClick: onBack },
+    h(ChevronLeftIcon), h('span', { className: 'bt-agent-sub-title' }, t('Back')))
 }
 
 export function ArchivedSessionActions({ id, title, readOnly, disabled, canDelete, onRestore, onDeleted, onError }) {

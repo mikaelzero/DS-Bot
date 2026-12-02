@@ -61,7 +61,8 @@ function mountSidebar(wide, byId = { session: {} }, statuses = new Map(), overri
     mounted = { slots, index: 0 }
     try {
       return TeamSidebar({
-        actions, useSidebarPref: () => wide ? 'open' : 'rail',
+        actions, renderPluginRows: () => react.createElement('div', { 'data-test-plugin-row': true }),
+        useSidebarPref: () => wide ? 'open' : 'rail',
         useRoster: pick => pick(roster), useUi: pick => pick({ unread: {} }), useRegistry: pick => pick({}),
         useSessions: pick => pick({ ids, byId }), useUpdate: () => ({}), useSessionStatus: pick => pick(statuses),
       })
@@ -100,16 +101,15 @@ test('the group opens a second-level list and Back returns to the root', () => {
   const list = sessionList(view.render())
   assert.ok(list)
   assert.deepEqual(botRows(view.render()), ['chief'])
+  assert.equal(walk(view.render(), node => node.props?.['data-test-plugin-row'] === true).length, 1)
   assert.equal(walk(view.render(), node => node.type?.name === 'AgentRow').length, 0)
   const contents = list.type(list.props)
-  assert.equal(walk(view.render(), node => node.type?.name === 'BotRow')[0].props.compact, true)
-  const [header] = walk(contents, node => node.type?.name === 'SessionListHeader')
-  assert.equal(typeof header.props.onCreate, 'function')
+  assert.equal(walk(contents, node => classes(node).includes('bt-agent-new')).length, 1)
+  const [header] = walk(contents, node => node.type?.name === 'SessionListBack')
   header.props.onBack()
   assert.equal(sessionList(view.render()), undefined)
   assert.ok(groupButton(view.row()))
   assert.deepEqual(botRows(view.render()), ['chief', 'writer'])
-  assert.equal(walk(view.render(), node => node.type?.name === 'BotRow')[0].props.compact, false)
 })
 
 test('the rail opens the drawer when entering a session group', () => {
