@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { AGENT_NAME, AGENT_SESSION_TITLE_MAX } from './constants.js'
 import { splitRef } from './text.js'
-import { SESSION_ENGINES } from '../shared/session-engines.js'
+import { ENGINES, ROUTE_PREFIX, isLocalAgentRoute } from './local-agents/engines.js'
 
 export function install(rt) {
   const { ctx, state } = rt
@@ -39,9 +39,10 @@ export function install(rt) {
   }
 
   const agentGroupFor = engine => Object.values(state.agents).find(agent => agent.engine === engine)
+  const engineName = engine => rt.engineNameOf?.(`${engine}/default`) ?? ENGINES[engine]?.name ?? engine
   const newAgent = (engine, createdAt = Date.now()) => ({
     id: engine === undefined ? randomUUID() : `agent-${engine}`,
-    name: SESSION_ENGINES.find(option => option.id === engine)?.name ?? AGENT_NAME,
+    name: engine === undefined ? AGENT_NAME : engineName(engine),
     ...(engine === undefined ? {} : { engine }),
     sessions: [], createdAt,
   })
@@ -54,8 +55,8 @@ export function install(rt) {
     const legacy = agentGroupFor(undefined)
     if (legacy?.sources === undefined) return false
     let migrated = false
-    for (const { id: engine } of SESSION_ENGINES) {
-      if (engine === 'dsh') continue
+    const engines = new Set(Object.values(legacy.sources).map(source => source?.localEngine).filter(isLocalAgentRoute))
+    for (const engine of engines) {
       const matches = id => legacy.sources?.[id]?.localEngine === engine
       const sessions = (legacy.sessions ?? []).filter(matches)
       const archived = Object.entries(legacy.archived ?? {}).filter(([id]) => matches(id))
@@ -80,8 +81,7 @@ export function install(rt) {
 
   function checkEngine(engine) {
     if (engine !== undefined && !rt.isLocalAgentAvailable?.(engine)) {
-      const name = SESSION_ENGINES.find(option => option.id === engine)?.name ?? engine
-      throw new Error(`${name} is not available on this host`)
+      throw new Error(`${engineName(engine)} is not available on this host`)
     }
   }
 
@@ -99,8 +99,7 @@ export function install(rt) {
     const original = rt.own(state.bots, botId)
     if (original === undefined) throw new Error('Unknown Bot')
     if (original.private === true) throw new Error(`${original.name} is private, so its configuration cannot be copied`)
-    const selected = SESSION_ENGINES.find(option => option.id === engine)
-    if (selected === undefined) throw new Error('Unknown session engine')
+    if (engine !== 'dsh' && (typeof engine !== 'string' || !engine.startsWith(ROUTE_PREFIX) || !isLocalAgentRoute(engine))) throw new Error('Unknown session engine')
     const localEngine = engine === 'dsh' ? undefined : engine
     checkEngine(localEngine)
     const bot = { ...original }

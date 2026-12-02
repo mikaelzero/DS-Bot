@@ -7,7 +7,6 @@ import { CreateBot } from './create-bot.js'
 import { QUICK_EDGES, useFlip, useGlide, useMorph } from './motion.js'
 import { t } from './i18n.js'
 import { AgentLogo, useLocalAgents } from './agent-cards.js'
-import { SESSION_ENGINES } from '../shared/session-engines.js'
 import { sendsOnEnter } from './enter-key.js'
 import { PasteCard, foldPastedText } from './paste-card.js'
 
@@ -128,16 +127,13 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
     }
   }
   if (choosingEngine) {
-    for (const engine of SESSION_ENGINES) {
+    for (const engine of [{ route: 'dsh', name: 'DeepSeek Harness' }, ...agents]) {
       if (!engine.name.toLowerCase().includes(wanted)) continue
-      const unavailable = engine.id !== 'dsh' && !agents.some(agent => agent.route === engine.id)
       options.push({
-        key: engine.id,
-        icon: engine.id === 'dsh' ? h(FishLogo, { size: 16 }) : h(AgentLogo, { route: engine.id, name: engine.name, size: 20 }),
+        key: engine.route,
+        icon: engine.route === 'dsh' ? h(FishLogo, { size: 16 }) : h(AgentLogo, { route: engine.route, name: engine.name, size: 20 }),
         label: engine.name,
-        hint: unavailable ? t(agentsKnown ? 'Not installed' : 'Loading…') : undefined,
-        disabled: unavailable,
-        run: () => { if (!unavailable) void run(() => actions.addAgentSessionFromBot(sourceBot.id, engine.id)) },
+        run: () => run(() => actions.addAgentSessionFromBot(sourceBot.id, engine.route)),
       })
     }
   }
@@ -228,7 +224,8 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
             },
             option.bot ? h(BotMark, { bot: option.bot, size: 22 }) : h('span', { className: 'bt-option-icon' }, option.icon),
             h('span', { className: 'bt-option-label' }, option.label),
-            option.hint && (index === active || option.disabled) ? h('span', { className: 'bt-option-hint' }, option.hint) : null))))),
+            option.hint && (index === active || option.disabled) ? h('span', { className: 'bt-option-hint' }, option.hint) : null)),
+        choosingEngine && !agentsKnown ? h('div', { className: 'bt-hint', role: 'status' }, t('Looking for agent CLIs…')) : null))),
       h('div', { className: 'bt-nc-spacer' }),
       error ? h('div', { className: 'bt-error' }, error) : null,
       choosingSource ? null : h('div', { className: 'bt-nc-compose' },

@@ -167,6 +167,11 @@ test('creating from a Bot can select a native engine without copying its chat', 
   await call('state', {})
   const codex = 'local-codex-cli'
   const claude = 'local-claude-code'
+  const profile = 'local-codex-cli@work'
+  const custom = 'local-acp-demo'
+  const other = 'local-gemini-cli'
+  const engineName = rt.engineNameOf
+  rt.engineNameOf = ref => ({ [`${profile}/default`]: 'Codex CLI (Work)', [`${custom}/default`]: 'Custom ACP' })[ref] ?? engineName(ref)
   rt.isLocalAgentAvailable = engine => engine === codex
   ctx.sessionController.fork = () => assert.fail('creating from a Bot must never fork its chat')
   const configuredModels = []
@@ -182,22 +187,31 @@ test('creating from a Bot can select a native engine without copying its chat', 
   rt.isLocalAgentAvailable = () => true
   const claudeId = (await create(claude)).value.sessionId
   const dshId = (await create('dsh')).value.sessionId
+  const profileId = (await create(profile)).value.sessionId
+  const customId = (await create(custom)).value.sessionId
+  const otherId = (await create(other)).value.sessionId
   assert.deepEqual(configuredModels, [
     [codexId, { provider: codex, model: 'gpt-5.1-codex', reasoningEffort: 'high' }],
     [claudeId, { provider: claude, model: 'default' }],
+    [profileId, { provider: profile, model: 'default' }],
+    [customId, { provider: custom, model: 'default' }],
+    [otherId, { provider: other, model: 'default' }],
   ])
-  for (const [id, engine] of [[codexId, codex], [claudeId, claude], [dshId, undefined]]) {
+  for (const [id, engine] of [[codexId, codex], [claudeId, claude], [dshId, undefined], [profileId, profile], [customId, custom], [otherId, other]]) {
     assert.equal(rt.agentSessionSource(id).localEngine, engine)
     assert.match(ctx.sections.get('bot-identity').text({ agent: { id } }), /Follow the project style/)
     assert.equal(rt.isBotSession(id), false)
   }
-  assert.equal(created.length, 3)
+  assert.equal(created.length, 6)
   assert.equal(rt.botOf('m1').model, 'local-codex-cli/gpt-5.1-codex')
   const groups = (await call('state', {})).value.agents
   assert.deepEqual(groups.map(group => [group.name, group.engine, group.sessions]), [
     ['Codex CLI', codex, [codexId]],
     ['Claude Code', claude, [claudeId]],
     ['DSH Agent', undefined, [dshId]],
+    ['Codex CLI (Work)', profile, [profileId]],
+    ['Custom ACP', custom, [customId]],
+    ['Gemini CLI', other, [otherId]],
   ])
   const { value: blank } = await call('agent-session', { agentId: groups[0].id })
   assert.deepEqual(configuredModels.at(-1), [blank.sessionId, { provider: codex, model: 'default' }])

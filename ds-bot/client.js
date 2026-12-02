@@ -79984,13 +79984,6 @@ function GroupSearch({ room: room2, roster, token, actions }) {
   );
 }
 
-// src/shared/session-engines.js
-var SESSION_ENGINES = Object.freeze([
-  { id: "dsh", name: "DeepSeek Harness" },
-  { id: "local-codex-cli", name: "Codex CLI" },
-  { id: "local-claude-code", name: "Claude Code" }
-]);
-
 // src/client/paste-card.js
 var import_react94 = require("react");
 var PASTE_LIMIT = 1500;
@@ -80184,18 +80177,13 @@ function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
     }
   }
   if (choosingEngine) {
-    for (const engine of SESSION_ENGINES) {
+    for (const engine of [{ route: "dsh", name: "DeepSeek Harness" }, ...agents]) {
       if (!engine.name.toLowerCase().includes(wanted)) continue;
-      const unavailable = engine.id !== "dsh" && !agents.some((agent) => agent.route === engine.id);
       options.push({
-        key: engine.id,
-        icon: engine.id === "dsh" ? (0, import_react95.createElement)(import_dsh_client_ui_primitives.FishLogo, { size: 16 }) : (0, import_react95.createElement)(AgentLogo, { route: engine.id, name: engine.name, size: 20 }),
+        key: engine.route,
+        icon: engine.route === "dsh" ? (0, import_react95.createElement)(import_dsh_client_ui_primitives.FishLogo, { size: 16 }) : (0, import_react95.createElement)(AgentLogo, { route: engine.route, name: engine.name, size: 20 }),
         label: engine.name,
-        hint: unavailable ? t(agentsKnown ? "Not installed" : "Loading…") : void 0,
-        disabled: unavailable,
-        run: () => {
-          if (!unavailable) void run2(() => actions.addAgentSessionFromBot(sourceBot.id, engine.id));
-        }
+        run: () => run2(() => actions.addAgentSessionFromBot(sourceBot.id, engine.route))
       });
     }
   }
@@ -80343,7 +80331,8 @@ ${listed}`, { axis: "y", ...QUICK_EDGES });
             option.bot ? (0, import_react95.createElement)(BotMark, { bot: option.bot, size: 22 }) : (0, import_react95.createElement)("span", { className: "bt-option-icon" }, option.icon),
             (0, import_react95.createElement)("span", { className: "bt-option-label" }, option.label),
             option.hint && (index === active || option.disabled) ? (0, import_react95.createElement)("span", { className: "bt-option-hint" }, option.hint) : null
-          ))
+          )),
+          choosingEngine && !agentsKnown ? (0, import_react95.createElement)("div", { className: "bt-hint", role: "status" }, t("Looking for agent CLIs…")) : null
         ))
       ),
       (0, import_react95.createElement)("div", { className: "bt-nc-spacer" }),
