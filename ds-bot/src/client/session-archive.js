@@ -40,8 +40,10 @@ export function useArchivedSessionDeletion(sessionId) {
 export function SessionListBack({ onBack }) {
   const back = useRef(null)
   useEffect(() => { back.current?.focus({ preventScroll: true }) }, [])
-  return h('button', { ref: back, type: 'button', className: 'bt-agent-sub-row bt-agent-new bt-session-list-back', onClick: onBack },
-    h(ChevronLeftIcon), h('span', { className: 'bt-agent-sub-title' }, t('Back')))
+  const label = t('Back')
+  return h('button', {
+    ref: back, type: 'button', className: 'bt-round bt-session-list-back', 'aria-label': label, title: label, onClick: onBack,
+  }, h(ChevronLeftIcon))
 }
 
 export function ArchivedSessionActions({ id, title, readOnly, disabled, canDelete, onRestore, onDeleted, onError }) {

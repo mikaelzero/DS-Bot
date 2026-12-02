@@ -56306,12 +56306,15 @@ function SessionListBack({ onBack }) {
   (0, import_react50.useEffect)(() => {
     back.current?.focus({ preventScroll: true });
   }, []);
-  return (0, import_react50.createElement)(
-    "button",
-    { ref: back, type: "button", className: "bt-agent-sub-row bt-agent-new bt-session-list-back", onClick: onBack },
-    (0, import_react50.createElement)(ChevronLeftIcon),
-    (0, import_react50.createElement)("span", { className: "bt-agent-sub-title" }, t("Back"))
-  );
+  const label = t("Back");
+  return (0, import_react50.createElement)("button", {
+    ref: back,
+    type: "button",
+    className: "bt-round bt-session-list-back",
+    "aria-label": label,
+    title: label,
+    onClick: onBack
+  }, (0, import_react50.createElement)(ChevronLeftIcon));
 }
 function ArchivedSessionActions({ id, title, readOnly, disabled, canDelete, onRestore, onDeleted, onError }) {
   const [busy, setBusy] = (0, import_react50.useState)(false);
