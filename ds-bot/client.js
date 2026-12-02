@@ -55744,7 +55744,12 @@ function AgentSessionRow({ session, agent, actions, renaming, index }) {
         actions.openMenu({ kind: "agent-session", id: session.id, agentId: agent.id, x: event.clientX, y: event.clientY });
       }
     },
-    (0, import_react50.createElement)("span", { className: "bt-agent-sub-title" }, agentSessionTitle(session)),
+    (0, import_react50.createElement)(
+      "span",
+      { className: "bt-agent-sub-title" },
+      agentSessionTitle(session),
+      agent.sourceNames?.[session.id] ? (0, import_react50.createElement)("small", { className: "bt-agent-sub-time bt-agent-sub-source" }, agent.sourceNames[session.id]) : null
+    ),
     (0, import_react50.createElement)("span", { className: "bt-agent-sub-time" }, session.at > 0 ? relativeShort(session.at) : "")
   );
 }
@@ -55754,7 +55759,7 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
     return {
       id,
       // A blank Session's title is the workspace folder name; show the label instead.
-      title: row?.blank === true ? "" : row?.displayTitle ?? row?.title ?? "",
+      title: row?.title ?? (row?.blank === true ? "" : row?.displayTitle ?? ""),
       at: activityTime(row?.updatedAt),
       running: row?.running === true,
       active: (row?.retainedBy?.mainView ?? 0) > 0
@@ -55780,7 +55785,9 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
   useMarkedUnread(agent.id, active, marked2, actions);
   const preview = sessions[0] === void 0 ? t("New session") : agentSessionTitle(sessions[0]);
   const label = ["DSH Agent", running ? t("Working") : "", unread ? t("Unread activity") : ""].filter(Boolean).join(", ");
-  const open = active && wide;
+  const [showArchived, setShowArchived] = (0, import_react50.useState)(false);
+  const archived = Object.entries(agent.archived ?? {});
+  const open = wide && (active || archived.length > 0 && sessions.length === 0);
   return (0, import_react50.createElement)(
     "div",
     { className: "bt-agent" },
@@ -55833,7 +55840,25 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
           actions,
           index: index + 1,
           renaming: renaming === session.id
-        }))
+        })),
+        archived.length > 0 ? (0, import_react50.createElement)("button", {
+          type: "button",
+          className: "bt-agent-sub-row bt-agent-new",
+          "aria-expanded": showArchived,
+          onClick: () => setShowArchived((value) => !value)
+        }, (0, import_react50.createElement)(ArchiveIcon), (0, import_react50.createElement)("span", { className: "bt-agent-sub-title" }, t("Archived sessions"))) : null,
+        showArchived ? archived.map(([id, title]) => (0, import_react50.createElement)(
+          "div",
+          { key: id, className: "bt-agent-sub-row" },
+          (0, import_react50.createElement)("span", { className: "bt-agent-sub-title" }, title || t("New session")),
+          (0, import_react50.createElement)("button", {
+            type: "button",
+            className: "bt-soft bt-soft-sm",
+            onClick: () => {
+              void actions.restoreAgentSession(agent.id, id).catch((error) => actions.reportError(error, "agent-restore"));
+            }
+          }, t("Restore"))
+        )) : null
       )
     ) : null
   );
@@ -57196,6 +57221,7 @@ var SIDEBAR_CSS = `
 .bt-agent-sub-row:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
 .bt-agent-sub-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-agent-sub-time{flex:none;font-size:11px;color:var(--bt-ink-3)}
+.bt-agent-sub-source{display:block;overflow:hidden;text-overflow:ellipsis}
 .bt-agent-new{color:var(--bt-ink-3)}
 .bt-agent-new svg{width:14px;height:14px;flex:none}
 .bt-agent-edit{padding:3px 10px 3px 4px}
@@ -79058,7 +79084,8 @@ function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   const close = () => actions.closeOverlay();
   useEscape(close);
   const wanted = query.trim().toLowerCase();
-  const matches3 = roster.bots.filter((bot) => !picked.includes(bot.id) && bot.id !== admin && (wanted === "" || bot.name.toLowerCase().includes(wanted) || (bot.role ?? "").toLowerCase().includes(wanted)));
+  const choosingSource = mode === "session";
+  const matches3 = roster.bots.filter((bot) => (!choosingSource || bot.private !== true && !isLocalRoute(bot.model ?? bot.appliedModel)) && !picked.includes(bot.id) && bot.id !== admin && (wanted === "" || bot.name.toLowerCase().includes(wanted) || (bot.role ?? "").toLowerCase().includes(wanted)));
   const choosingAdmin = group && admin === null;
   const exact = roster.bots.some((bot) => bot.name.toLowerCase() === wanted);
   const pickedBots = picked.map((id) => roster.byId[id]).filter(Boolean);
@@ -79087,6 +79114,10 @@ function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
     inputRef.current?.focus();
   };
   const openBot = (bot) => run2(async () => {
+    if (choosingSource) {
+      await actions.addAgentSessionFromBot(bot.id);
+      return;
+    }
     if (choosingAdmin) {
       chooseAdmin(bot);
       return;
@@ -79141,7 +79172,10 @@ function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
     close();
   });
   const options = [];
-  if (!group && picked.length === 0 && mode !== "search" && wanted === "") {
+  if (!group && picked.length === 0 && mode !== "search" && !choosingSource && wanted === "") {
+    if (actions.addAgentSessionFromBot && !roster.readOnly) {
+      options.push({ key: "session", icon: (0, import_react95.createElement)(import_dsh_client_ui_primitives.FishLogo, { size: 16 }), label: t("New session"), run: () => actions.openNewChat("session") });
+    }
     options.push({ key: "new", icon: (0, import_react95.createElement)(PlusIcon), label: t("Create new Bot"), run: createBot });
     options.push({ key: "group", icon: (0, import_react95.createElement)(PeopleIcon), label: t("Create group chat"), run: () => {
       setGroup(true);
@@ -79158,7 +79192,7 @@ function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   for (const bot of matches3) {
     options.push({ key: bot.id, bot, label: bot.name, hint: choosingAdmin ? t("Make admin") : group || picked.length > 0 ? t("Add to group chat") : void 0, run: () => openBot(bot) });
   }
-  if (wanted !== "" && !exact && mode !== "search") options.push({ key: "create", icon: (0, import_react95.createElement)(PlusIcon), label: t("Create new Bot “{name}”", { name: query.trim() }), run: createBot });
+  if (wanted !== "" && !exact && mode !== "search" && !choosingSource) options.push({ key: "create", icon: (0, import_react95.createElement)(PlusIcon), label: t("Create new Bot “{name}”", { name: query.trim() }), run: createBot });
   const active = Math.min(cursor, Math.max(options.length - 1, 0));
   const listed = options.map((option) => option.key).join("\n");
   const glide2 = useGlide(`${active}
@@ -79203,14 +79237,14 @@ ${listed}`, { axis: "y", ...QUICK_EDGES });
     { className: "bt-pane", style: { left: paneLeft } },
     (0, import_react95.createElement)(
       "div",
-      { className: "bt-newchat", role: "dialog", "aria-modal": true, "aria-label": mode === "search" ? t("Search") : t("New chat") },
+      { className: "bt-newchat", role: "dialog", "aria-modal": true, "aria-label": choosingSource ? t("New session") : mode === "search" ? t("Search") : t("New chat") },
       (0, import_react95.createElement)(
         "div",
         { className: "bt-to-wrap" },
         (0, import_react95.createElement)(
           "div",
           { className: "bt-to" },
-          (0, import_react95.createElement)("span", { className: "bt-to-label" }, t("To:")),
+          (0, import_react95.createElement)("span", { className: "bt-to-label" }, choosingSource ? t("Bot") : t("To:")),
           adminBot ? (0, import_react95.createElement)(
             "span",
             { key: adminBot.id, className: "bt-token bt-token-admin", title: t("Admin") },
@@ -79232,7 +79266,7 @@ ${listed}`, { axis: "y", ...QUICK_EDGES });
             autoFocus: true,
             value: query,
             "aria-label": t("Recipient"),
-            placeholder: mode === "search" ? t("Search Bots…") : choosingAdmin ? t("Choose the group admin") : group ? t("Who to chat with…") : t("Start a chat with…"),
+            placeholder: choosingSource ? t("Choose a Bot…") : mode === "search" ? t("Search Bots…") : choosingAdmin ? t("Choose the group admin") : group ? t("Who to chat with…") : t("Start a chat with…"),
             onChange: (event) => {
               setQuery(event.target.value);
               setCursor(0);
@@ -79266,7 +79300,7 @@ ${listed}`, { axis: "y", ...QUICK_EDGES });
           "div",
           { ref: glide2.box, role: "listbox", "aria-label": t("Recipients"), className: "bt-drop-list" },
           (0, import_react95.createElement)("span", { ref: glide2.thumb, className: "bt-thumb", "aria-hidden": true }),
-          options.length === 0 ? (0, import_react95.createElement)("div", { className: "bt-hint" }, mode === "search" ? t("No Bots match") : t("Type a name to create a Bot")) : options.map((option, index) => (0, import_react95.createElement)(
+          options.length === 0 ? (0, import_react95.createElement)("div", { className: "bt-hint" }, mode === "search" || choosingSource ? t("No Bots match") : t("Type a name to create a Bot")) : options.map((option, index) => (0, import_react95.createElement)(
             "button",
             {
               key: option.key,
@@ -79275,6 +79309,7 @@ ${listed}`, { axis: "y", ...QUICK_EDGES });
               className: "bt-option",
               "aria-selected": index === active,
               "data-flip": option.key,
+              disabled: choosingSource && busy,
               onMouseMove: (event) => {
                 const x = event?.clientX;
                 const y = event?.clientY;
@@ -79295,7 +79330,7 @@ ${listed}`, { axis: "y", ...QUICK_EDGES });
       ),
       (0, import_react95.createElement)("div", { className: "bt-nc-spacer" }),
       error ? (0, import_react95.createElement)("div", { className: "bt-error" }, error) : null,
-      (0, import_react95.createElement)(
+      choosingSource ? null : (0, import_react95.createElement)(
         "div",
         { className: "bt-nc-compose" },
         pasted === null ? null : (0, import_react95.createElement)("div", { className: "bt-paste-dock" }, (0, import_react95.createElement)(PasteCard2, {
@@ -84631,6 +84666,10 @@ function apply(ctx) {
       setPlain(true);
       show2(sessionId);
     },
+    addAgentSessionFromBot: async (botId) => {
+      const { sessionId } = await after(call("agent-session-from-bot", { botId }));
+      actions.openAgentSession(sessionId);
+    },
     addAgent: async () => {
       const agent = await after(call("add-agent"));
       if (agent?.sessions?.[0] !== void 0) actions.openAgentSession(agent.sessions[0]);
@@ -84653,7 +84692,7 @@ function apply(ctx) {
         const pending = pendingAgentSession.get(agentId);
         if (pending !== void 0 && list.byId[pending] !== void 0) pendingAgentSession.delete(agentId);
         const reuse = agentSessionToReuse(list, latest, pending);
-        if (reuse !== void 0) {
+        if (reuse !== void 0 && agent.sourceNames?.[reuse] === void 0) {
           actions.openAgentSession(reuse);
           return reuse;
         }
@@ -84672,6 +84711,7 @@ function apply(ctx) {
       if (rest.length > 0) actions.openAgent(agentId);
       else if (roster.getSnapshot().mainBotId) actions.openSession(roster.getSnapshot().mainBotId);
     },
+    restoreAgentSession: (agentId, sessionId) => after(call("agent-restore", { agentId, sessionId })),
     renameAgentSession: (agentId, sessionId, title) => after(call("agent-rename", { agentId, sessionId, title })),
     // Removing the Agent archives every Session it owns; one of them may fill the
     // main view, and it must not stay there wearing the Bot surface afterwards.

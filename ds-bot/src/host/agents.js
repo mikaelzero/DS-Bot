@@ -3,6 +3,7 @@
 // the whole dsh conversation surface and none of the team tools.
 import { randomUUID } from 'node:crypto'
 import { AGENT_NAME, AGENT_SESSION_TITLE_MAX } from './constants.js'
+import { splitRef } from './text.js'
 
 export function install(rt) {
   const { ctx, state } = rt
@@ -29,6 +30,71 @@ export function install(rt) {
     const agent = rt.own(state.agents, agentId)
     if (agent === undefined) throw new Error('Unknown DSH Agent')
     return agent
+  }
+
+  let agentChanges = Promise.resolve()
+  const changeAgent = (operation) => {
+    const result = agentChanges.then(operation)
+    agentChanges = result.catch(() => {})
+    return result
+  }
+
+  const newAgent = () => ({ id: randomUUID(), name: AGENT_NAME, sessions: [], createdAt: Date.now() })
+  const agentSessionSource = id => {
+    const agent = Object.values(state.agents)[0]
+    return rt.own(agent?.sources, id)
+  }
+  const agentsView = () => Object.values(state.agents).map(({ sources, ...agent }) => ({
+    ...agent,
+    ...(sources ? { sourceNames: Object.fromEntries(Object.entries(sources).map(([id, source]) => [id, source.name])) } : {}),
+  }))
+
+  async function createAgentSessionFromBot(botId) {
+    writeCheck()
+    const original = rt.own(state.bots, botId)
+    if (original === undefined) throw new Error('Unknown Bot')
+    if (original.private === true) throw new Error(`${original.name} is private, so its configuration cannot be copied`)
+    const bot = { ...original }
+    if (rt.isLocalAgentRef?.(bot.model ?? bot.appliedModel)) throw new Error('Choose a Bot that runs on a model')
+    const ref = await rt.desiredModel(bot)
+    const sessionId = await rt.createSession(undefined, { dir: bot.workDir, bot })
+    try {
+      if (ref !== undefined) {
+        const folder = { cwd: bot.workDir }
+        const modelScope = await rt.sessionModelScope?.(sessionId, folder, ref) ?? folder
+        const effort = await rt.desiredEffort(bot, ref, modelScope)
+        await rt.selectSessionModel(sessionId, { ...splitRef(ref), ...(effort === undefined ? {} : { reasoningEffort: effort }) }, { modelScope })
+      }
+      await rt.applyPermission(bot, sessionId)
+      const source = { name: bot.name, role: bot.role, instructions: bot.instructions, extraDirs: [...(bot.extraDirs ?? [])] }
+      let agent
+      const store = () => {
+        agent.sessions.push(sessionId)
+        agent.sources ??= {}
+        agent.sources[sessionId] = source
+        state.agents[agent.id] = agent
+      }
+      await rt.save({
+        required: true,
+        stage: () => {
+          const previous = Object.values(state.agents)[0]
+          agent = previous ?? newAgent()
+          const sources = agent.sources
+          store()
+          return () => {
+            agent.sessions.pop()
+            delete agent.sources[sessionId]
+            if (sources === undefined) delete agent.sources
+            if (previous === undefined) delete state.agents[agent.id]
+          }
+        },
+        commit: store,
+      })
+      return sessionId
+    } catch (error) {
+      await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true }).catch(() => {})
+      throw error
+    }
   }
 
   async function createAgentSession(agentId, workspaceId, agentPreset) {
@@ -70,7 +136,7 @@ export function install(rt) {
   async function addAgent(agentPreset) {
     writeCheck()
     if (Object.keys(state.agents).length > 0) throw new Error('The team already has a DSH Agent')
-    const agent = { id: randomUUID(), name: AGENT_NAME, sessions: [], createdAt: Date.now() }
+    const agent = newAgent()
     state.agents[agent.id] = agent
     try {
       await createAgentSession(agent.id, undefined, agentPreset)
@@ -99,16 +165,35 @@ export function install(rt) {
     writeCheck()
     const agent = record(agentId)
     if (!agent.sessions.includes(sessionId)) throw new Error('Session does not belong to the DSH Agent')
-    // Archive first: the Session leaves the Agent only once it is actually gone,
+    const title = typeof ctx.sessionTitle?.get === 'function'
+      ? await rt.resolveAgent(sessionId).then(agent => ctx.sessionTitle.get(agent.session)?.title, () => undefined)
+      : undefined
+    let archived = true
+    // Archive first: the Session leaves the active list only after DSH admits it,
     // so a failed archive stays retryable and keeps its tool restriction.
     try {
       await ctx.workspaceRegistry.archiveSession(sessionId)
     } catch (error) {
       if (!alreadyGone(error, sessionId)) throw error
+      archived = false
     }
+    if (archived) {
+      agent.archived ??= {}
+      agent.archived[sessionId] = title ?? ''
+    } else if (agent.sources !== undefined) delete agent.sources[sessionId]
     agent.sessions = agent.sessions.filter(id => id !== sessionId)
     await rt.save()
     rt.releaseSession?.(sessionId, { reason: 'agent-archived' })
+  }
+
+  async function restoreAgentSession(agentId, sessionId) {
+    writeCheck()
+    const agent = record(agentId)
+    if (!Object.hasOwn(agent.archived ?? {}, sessionId)) throw new Error('Unknown archived session')
+    await ctx.workspaceRegistry.unarchiveSession(sessionId)
+    delete agent.archived[sessionId]
+    if (!agent.sessions.includes(sessionId)) agent.sessions.push(sessionId)
+    await rt.save({ required: true })
   }
 
   // A permanent delete by another plugin leaves a reference whose Session can never
@@ -120,11 +205,15 @@ export function install(rt) {
   ctx.on('session-manager/session-deleted', async ({ sessionId } = {}) => {
     if (typeof sessionId !== 'string' || sessionId === '') return
     await rt.load()
-    const agent = Object.values(state.agents).find(item => item.sessions?.includes(sessionId))
+    const agent = Object.values(state.agents).find(item => item.sessions?.includes(sessionId) || Object.hasOwn(item.archived ?? {}, sessionId))
     if (agent === undefined) return
     writeCheck()
     const position = agent.sessions.indexOf(sessionId)
+    const archivedTitle = agent.archived?.[sessionId]
+    const source = agent.sources?.[sessionId]
     agent.sessions = agent.sessions.filter(id => id !== sessionId)
+    if (archivedTitle !== undefined) delete agent.archived[sessionId]
+    if (source !== undefined) delete agent.sources[sessionId]
     try {
       // The deletion already happened elsewhere, so the reference must not come
       // back after a restart: this write has to land.
@@ -137,7 +226,9 @@ export function install(rt) {
       // save or adopt, rt.agentOf must still see an owned Agent Session, or every
       // window treats it as a Session no Agent owns.
       if (state.agents[agent.id] === agent && !agent.sessions.includes(sessionId)) {
-        agent.sessions.splice(Math.min(position, agent.sessions.length), 0, sessionId)
+        if (position >= 0) agent.sessions.splice(Math.min(position, agent.sessions.length), 0, sessionId)
+        if (archivedTitle !== undefined) agent.archived[sessionId] = archivedTitle
+        if (source !== undefined) agent.sources[sessionId] = source
       }
       rt.indexAgents()
       throw error
@@ -185,5 +276,14 @@ export function install(rt) {
     for (const sessionId of archivedIds) rt.releaseSession?.(sessionId, { reason: 'agent-removed' })
   }
 
-  Object.assign(rt, { agentOf, agentById, addAgent, createAgentSession, adoptAgentSession, archiveAgentSession, renameAgentSession, removeAgent })
+  Object.assign(rt, {
+    agentOf, agentById, agentsView, agentSessionSource, renameAgentSession,
+    addAgent: preset => changeAgent(() => addAgent(preset)),
+    createAgentSession: (...args) => changeAgent(() => createAgentSession(...args)),
+    createAgentSessionFromBot: botId => changeAgent(() => createAgentSessionFromBot(botId)),
+    adoptAgentSession: (...args) => changeAgent(() => adoptAgentSession(...args)),
+    archiveAgentSession: (...args) => changeAgent(() => archiveAgentSession(...args)),
+    restoreAgentSession: (...args) => changeAgent(() => restoreAgentSession(...args)),
+    removeAgent: agentId => changeAgent(() => removeAgent(agentId)),
+  })
 }

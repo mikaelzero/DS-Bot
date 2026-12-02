@@ -118,6 +118,47 @@ test('add-agent creates one record with a first Session in the DS Bot workspace'
   assert.equal(created.at(-1).workspaceId, workspaceId)
 })
 
+test('creating from a Bot adds a fresh DSH Agent session with its own saved instructions', async (t) => {
+  const team = structuredClone(TEAM)
+  Object.assign(team.bots.m1, { instructions: 'Follow the project style.', model: 'test/model', effort: 'high', permission: 'workspace-write' })
+  const { call, stop, created, ctx, home } = start(team)
+  t.after(stop)
+  const restored = []
+  ctx.workspaceRegistry.unarchiveSession = async (id) => { restored.push(id) }
+  ctx.sessionController.fork = () => assert.fail('creating from a Bot must never fork its chat')
+  await call('state', {})
+  const configuredModels = []
+  const configuredPermissions = []
+  rt.desiredModel = async bot => bot.model
+  rt.desiredEffort = async bot => bot.effort
+  rt.selectSessionModel = async (id, model) => { configuredModels.push([id, model]) }
+  rt.applyPermission = async (bot, id) => { configuredPermissions.push([id, bot.permission]) }
+  const session = (await call('agent-session-from-bot', { botId: 'm1' })).value
+  const view = (await call('state', {})).value
+  const [agent] = view.agents
+  assert.equal(created.length, 1)
+  assert.equal(created[0].workspaceId, view.workspaceId)
+  assert.deepEqual(configuredModels, [[session.sessionId, { provider: 'test', model: 'model', reasoningEffort: 'high' }]])
+  assert.deepEqual(configuredPermissions, [[session.sessionId, 'workspace-write']])
+  assert.deepEqual(agent.sessions, [session.sessionId])
+  assert.deepEqual(agent.sourceNames, { [session.sessionId]: 'Chief' })
+  assert.equal(agent.sources, undefined)
+  assert.equal(view.bots[0].sessionId, 'm1')
+  assert.equal(rt.isBotSession(session.sessionId), false)
+  const context = { agent: { id: session.sessionId } }
+  assert.equal(ctx.sections.get('bot-team-rules').text(context), '')
+  assert.match(ctx.sections.get('bot-identity').text(context), /Follow the project style/)
+  assert.match(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'))
+    .agents[agent.id].sources[session.sessionId].instructions, /Follow the project style/)
+  assert.equal((await call('agent-archive', { agentId: agent.id, sessionId: session.sessionId })).ok, true)
+  const archived = (await call('state', {})).value.agents[0]
+  assert.deepEqual(archived.sessions, [])
+  assert.equal(archived.archived[session.sessionId], '')
+  assert.equal((await call('agent-restore', { agentId: agent.id, sessionId: session.sessionId })).ok, true)
+  assert.deepEqual(restored, [session.sessionId])
+  assert.deepEqual((await call('state', {})).value.agents[0].sessions, [session.sessionId])
+})
+
 test('agent-chat pages the newest Session of the DSH Agent and refuses an unknown one', async (t) => {
   const { call, stop, ctx } = start(TEAM)
   t.after(stop)
