@@ -44604,7 +44604,7 @@ function effortStops(reasoning) {
   const levels = efforts.map((effort) => ({ effort: effort.id, label: effortName(effort.name ?? effort.id) }));
   return hasDefault ? levels : [{ effort: void 0, label: t("Default") }, ...levels];
 }
-var effortNames = new Map(["Off", "Minimal", "Low", "Medium", "High", "Xhigh", "Max"].map((name) => [name.toLowerCase(), name]));
+var effortNames = new Map(["Off", "Minimal", "Low", "Medium", "High", "Max"].map((name) => [name.toLowerCase(), name]).concat([["xhigh", "Extra high"]]));
 function effortName(name) {
   const key = effortNames.get(name?.toLowerCase());
   return key ? t(key) : name;
@@ -57192,13 +57192,13 @@ function TeamSidebar(props) {
     main ? (0, import_react50.createElement)(BotRow, { ...rowProps, bot: main, marked: markedUnread[main.id] === true }) : roster.ready ? null : bootFailed ? (0, import_react50.createElement)(BootFailed, { actions }) : (0, import_react50.createElement)("div", { className: "bt-hint" }, t("Setting up your Main Bot…")),
     (0, import_react50.createElement)("span", { className: "bt-rail-sep", "aria-hidden": true })
   );
-  const foot = wideContent ? (0, import_react50.createElement)("div", { className: "bt-leftcol-foot" }, (0, import_react50.createElement)(AccountLauncher, { seat: false, actions }), (0, import_react50.createElement)(PluginsButton, { actions }), props.renderFooterActions?.(wideContent)) : (0, import_react50.createElement)(
+  const foot = wideContent ? (0, import_react50.createElement)("div", { className: "bt-leftcol-foot" }, (0, import_react50.createElement)(AccountLauncher, { seat: false, actions }), (0, import_react50.createElement)(SidebarShortcuts, { actions }), props.renderFooterActions?.(wideContent)) : (0, import_react50.createElement)(
     "div",
     { className: "bt-leftcol-foot bt-leftcol-foot-rail" },
     (0, import_react50.createElement)(InboxEntry, { roster, open: inboxOpen, rail: true, actions: rowActions }),
     (0, import_react50.createElement)("button", { type: "button", className: "bt-round", "aria-label": t("New…"), title: t("New…"), onClick: () => actions.openNewChat("new") }, (0, import_react50.createElement)(PlusIcon)),
     (0, import_react50.createElement)(AccountLauncher, { seat: false, actions }),
-    (0, import_react50.createElement)(PluginsButton, { actions }),
+    (0, import_react50.createElement)(SidebarShortcuts, { actions }),
     props.renderFooterActions?.(wideContent)
   );
   const content = (0, import_react50.createElement)(
@@ -57469,15 +57469,15 @@ function AccountLauncher({ seat = true, settingsOpen, actions }) {
     setSignOutError("");
     setBusy(false);
   }, [open]);
-  const openModels = actions.openModels;
   const groups = [
     [
-      [t("Usage"), GaugeIcon, () => actions.openSettings("usage")],
-      openModels ? [t("Models and API keys"), SlidersIcon, () => openModels()] : null,
-      [t("Connectors"), ConnectorIcon, () => actions.openConnectors()],
-      [t("Scheduled tasks"), ClockIcon, () => typeof actions.selectPanel === "function" ? actions.selectPanel("schedules") : actions.openSettings("schedules")],
+      ...availableSidebarShortcuts(actions).filter((item) => item.id !== "plugins").map((item) => [
+        t(item.label),
+        item.Icon,
+        () => item.open(actions)
+      ]),
       [t("Settings"), GearIcon, () => actions.openSettings("overview")]
-    ].filter(Boolean),
+    ],
     typeof actions.setSurface === "function" ? [[t("Classic Agent mode"), SwitchIcon, () => actions.setSurface("agent")]] : null
   ].filter(Boolean);
   if (signedIn) groups.push([[accountT("signOut"), SignOutIcon, askSignOut, void 0, true]]);
@@ -57666,12 +57666,23 @@ function useLandOnMainBot(roster, useSessions, actions) {
     return () => clearTimeout(timer2);
   }, [plan.key]);
 }
-function PluginsButton({ actions }) {
-  if (!actions.hasPlugins?.()) return null;
+var useShortcuts = () => (0, import_react50.useSyncExternalStore)(sidebarShortcuts.subscribe, sidebarShortcuts.getSnapshot);
+function SidebarShortcuts({ actions }) {
+  const chosen = useShortcuts();
+  const available = new Map(availableSidebarShortcuts(actions).map((item) => [item.id, item]));
+  const items = chosen.map((id) => available.get(id)).filter(Boolean);
+  if (items.length === 0) return null;
   return (0, import_react50.createElement)(
-    "button",
-    { type: "button", className: "bt-account", "aria-label": t("Plugins"), title: t("Plugins"), onClick: () => actions.openPlugins() },
-    (0, import_react50.createElement)("span", { className: "bt-you", "aria-hidden": true }, (0, import_react50.createElement)(PlugIcon))
+    "div",
+    { className: "bt-leftcol-shortcuts", role: "group", "aria-label": t("Sidebar shortcuts") },
+    items.map(({ id, label, Icon, open }) => (0, import_react50.createElement)("button", {
+      key: id,
+      type: "button",
+      className: "bt-account",
+      title: t(label),
+      "aria-label": t(label),
+      onClick: () => open(actions)
+    }, (0, import_react50.createElement)("span", { className: "bt-you", "aria-hidden": true }, (0, import_react50.createElement)(Icon))))
   );
 }
 function FooterAccount(props) {
@@ -65744,6 +65755,11 @@ function PhonePage({ roster, actions, Section: Section2, Row: Row4 }) {
     const prev = prevState.current;
     prevState.current = { on: phone.on, status: phone.status, error: phone.error };
     if (!wantPair || !wantPairRef.current) return;
+    if (readOnly) {
+      wantPairRef.current = false;
+      setWantPair(false);
+      return;
+    }
     if (pairing) {
       wantPairRef.current = false;
       setWantPair(false);
@@ -65762,7 +65778,7 @@ function PhonePage({ roster, actions, Section: Section2, Row: Row4 }) {
       setWantPair(false);
       void run2(actions.phonePair());
     }
-  }, [wantPair, phone.on, phone.status, pairing, phone.error]);
+  }, [wantPair, readOnly, phone.on, phone.status, pairing, phone.error]);
   const saveServer = () => {
     if (readOnly || busy || server.trim() === phone.server) return;
     void run2(actions.phoneSet({ server })).then((ok) => {
@@ -65891,7 +65907,9 @@ function PhonePage({ roster, actions, Section: Section2, Row: Row4 }) {
             "div",
             { className: "bt-phone-pair-actions" },
             qrText ? (0, import_react67.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", disabled: busy || readOnly || !online, onClick: startPair }, t("Show new QR code")) : null,
-            (0, import_react67.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", disabled: busy || readOnly, onClick: () => void run2(actions.phonePairCancel()) }, t("Cancel"))
+            (0, import_react67.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", disabled: busy || readOnly, onClick: () => {
+              if (!readOnly) void run2(actions.phonePairCancel());
+            } }, t("Cancel"))
           )
         )
       ) : (0, import_react67.createElement)(
@@ -65919,7 +65937,9 @@ function PhonePage({ roster, actions, Section: Section2, Row: Row4 }) {
         key: entry.id,
         label: name || t(browser ? "Browser access" : "Phone"),
         hint: browser && name ? `${t("Browser access")} · ${status}` : status
-      }, (0, import_react67.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", disabled: busy || readOnly, onClick: () => void run2(actions.phoneRemove(entry.id)) }, t("Remove")));
+      }, (0, import_react67.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", disabled: busy || readOnly, onClick: () => {
+        if (!readOnly) void run2(actions.phoneRemove(entry.id));
+      } }, t("Remove")));
     }))
   );
 }
@@ -69882,7 +69902,7 @@ function ReasoningEditor({ value, levels, levelsOnly, disabled, onChange }) {
   const shown = levelsOnly ? levels.filter((level) => level !== "off") : levels;
   const enable = (next) => {
     if (!next) {
-      onChange(void 0);
+      onChange(false);
       return;
     }
     onChange(Object.fromEntries(starter.filter((level) => shown.includes(level)).map((level) => [level, level === "off" ? null : level])));

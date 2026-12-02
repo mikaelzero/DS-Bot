@@ -92,6 +92,7 @@ export function PhonePage({ roster, actions, Section, Row }) {
     const prev = prevState.current
     prevState.current = { on: phone.on, status: phone.status, error: phone.error }
     if (!wantPair || !wantPairRef.current) return
+    if (readOnly) { wantPairRef.current = false; setWantPair(false); return }
     if (pairing) { wantPairRef.current = false; setWantPair(false); return }
     const newlyFailed = Boolean(phone.error) && phone.error !== prev.error
     const newlyOffline = phone.status === 'offline' && prev.status !== 'offline'
@@ -102,7 +103,7 @@ export function PhonePage({ roster, actions, Section, Row }) {
       setWantPair(false)
       void run(actions.phonePair())
     }
-  }, [wantPair, phone.on, phone.status, pairing, phone.error])
+  }, [wantPair, readOnly, phone.on, phone.status, pairing, phone.error])
 
   const saveServer = () => {
     if (readOnly || busy || server.trim() === phone.server) return
@@ -190,7 +191,7 @@ export function PhonePage({ roster, actions, Section, Row }) {
             : null,
           h('div', { className: 'bt-phone-pair-actions' },
             qrText ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy || readOnly || !online, onClick: startPair }, t('Show new QR code')) : null,
-            h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy || readOnly, onClick: () => void run(actions.phonePairCancel()) }, t('Cancel')))))
+            h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy || readOnly, onClick: () => { if (!readOnly) void run(actions.phonePairCancel()) } }, t('Cancel')))))
       : h(Row, { key: 'qr', label: t('Show QR code') },
         wantPair
           ? [
@@ -210,6 +211,6 @@ export function PhonePage({ roster, actions, Section, Row }) {
           key: entry.id,
           label: name || t(browser ? 'Browser access' : 'Phone'),
           hint: browser && name ? `${t('Browser access')} · ${status}` : status,
-        }, h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy || readOnly, onClick: () => void run(actions.phoneRemove(entry.id)) }, t('Remove')))
+        }, h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy || readOnly, onClick: () => { if (!readOnly) void run(actions.phoneRemove(entry.id)) } }, t('Remove')))
       })))
 }

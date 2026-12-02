@@ -522,6 +522,23 @@ test('a discovered ID gains catalog levels, preserves manual mappings, and can f
   assert.deepEqual(route().user.providers.relay.models[0].reasoningEfforts, expected)
 })
 
+test('the provider editor fills new gateway models but retains explicit mappings and off', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsbot-editor-efforts-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const [auto, manual, disabled] = ['gpt-auto-model', 'gpt-manual-model', 'gpt-disabled-model']
+  await writeFile(join(home, 'model-catalog-codex.json'), JSON.stringify({
+    updated: Date.now(), rows: [auto, manual, disabled].map(id => [id, ['low', 'medium', 'high']]),
+  }))
+  await writeFile(join(home, 'model-catalog-vendor.json'), JSON.stringify({ version: 3, updated: Date.now(), rows: [] }))
+  const { rt } = dsh({ home })
+  await rt.addProvider({ custom: true, provider: 'relay', api: 'openai-completions', baseURL: 'https://relay.example/v1', models: [auto] })
+  const detail = await rt.providerDetail('relay')
+  const next = await rt.saveProvider({ provider: 'relay', revision: detail.revision, patch: { models: [
+    { id: auto }, { id: manual, reasoningEfforts: { high: 'explicit' } }, { id: disabled, reasoningEfforts: false },
+  ] } })
+  assert.deepEqual(next.models.user.map(model => model.reasoningEfforts), [{ low: 'low', medium: 'medium', high: 'high' }, { high: 'explicit' }, false])
+})
+
 test('Claude gateway levels enable adaptive thinking per model and respect explicit settings', async t => {
   const home = await mkdtemp(join(tmpdir(), 'dsbot-adaptive-'))
   t.after(() => rm(home, { recursive: true, force: true }))

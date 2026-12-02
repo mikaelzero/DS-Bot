@@ -830,8 +830,8 @@ function ComputerCards({ bot, room, p }: { bot?: Bot; room?: Room; p: ReturnType
             <Text style={[type.small, { color: p.ink2, marginTop: 8 }]}>{t('Not available from a browser. Use the phone app or the computer.')}</Text>
           ) : (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
-              <Pressable accessibilityRole="button" onPress={() => act('computer-hold-answer', { botId: bot.id, outcome: 'skip' })} style={[styles.fix, { backgroundColor: p.hover }]}><Text style={{ color: p.ink }}>{t('Skip')}</Text></Pressable>
-              <Pressable accessibilityRole="button" onPress={() => act('computer-hold-answer', { botId: bot.id, outcome: hold.by === 'user' ? 'returned' : 'done' })} style={[styles.fix, { backgroundColor: p.accent }]}><Text style={{ color: p.accentInk, fontWeight: '600' }}>{t(hold.by === 'user' ? 'Hand back and continue' : "I'm done")}</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => act('computer-hold-answer', { botId: bot.id, callId: hold.callId ?? hold.id, outcome: 'skip' })} style={[styles.fix, { backgroundColor: p.hover }]}><Text style={{ color: p.ink }}>{t('Skip')}</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => act('computer-hold-answer', { botId: bot.id, callId: hold.callId ?? hold.id, outcome: hold.by === 'user' ? 'returned' : 'done' })} style={[styles.fix, { backgroundColor: p.accent }]}><Text style={{ color: p.accentInk, fontWeight: '600' }}>{t(hold.by === 'user' ? 'Hand back and continue' : "I'm done")}</Text></Pressable>
             </View>
           )}
         </View>

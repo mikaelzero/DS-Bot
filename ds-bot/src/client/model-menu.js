@@ -97,7 +97,7 @@ export function effortStops(reasoning) {
   return hasDefault ? levels : [{ effort: undefined, label: t('Default') }, ...levels]
 }
 
-const effortNames = new Map(['Off', 'Minimal', 'Low', 'Medium', 'High', 'Xhigh', 'Max'].map(name => [name.toLowerCase(), name]))
+const effortNames = new Map(['Off', 'Minimal', 'Low', 'Medium', 'High', 'Max'].map(name => [name.toLowerCase(), name]).concat([['xhigh', 'Extra high']]))
 function effortName(name) {
   const key = effortNames.get(name?.toLowerCase())
   return key ? t(key) : name
