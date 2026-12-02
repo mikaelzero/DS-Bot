@@ -781,6 +781,25 @@ test('ClassicSidebar and its shortcuts agree on the order of untimed sessions', 
   assert.deepEqual(visibleClassicSessions(roster, byId).map(entry => entry.id), rows)
 })
 
+test('ClassicSidebar keeps native sessions in their own engine group', () => {
+  const { mod } = loadMod()
+  const roster = { agents: [
+    { id: 'codex', name: 'Codex CLI', engine: 'local-codex-cli', sessions: ['codex-chat'] },
+    { id: 'dsh', name: 'DSH Agent', sessions: ['dsh-chat'] },
+    { id: 'claude', name: 'Claude Code', engine: 'local-claude-code', sessions: ['claude-chat'] },
+  ] }
+  const byId = { 'codex-chat': { retainedBy: { mainView: 1 } } }
+  const sidebar = renderTree(mod.ClassicSidebar, {
+    wide: true, actions: {}, useRoster: pick => pick(roster), useSessions: pick => pick({ byId }),
+    useSessionStatus: pick => pick(new Map()), useUi: pick => pick({}),
+  })
+  const groups = findAll(sidebar, node => node.props?.role === 'group')
+  assert.deepEqual(groups.map(node => node.props['aria-label']), ['Codex CLI', 'Claude Code'])
+  assert.deepEqual(findAll(groups[0], node => node.props?.role === 'listitem').map(node => node.props['data-session-id']), ['codex-chat'])
+  assert.equal(findAll(groups[1], node => node.props?.role === 'listitem').length, 0)
+  assert.deepEqual(visibleClassicSessions(roster, byId).map(entry => entry.id), ['dsh-chat', 'codex-chat', 'claude-chat'])
+})
+
 test('ClassicSidebar exposes full-width + New session + hover Rename/Archive; ClassicHeader stays quiet on blank sessions and offers menu on named ones', () => {
   const { mod } = loadMod()
   const openedMenus = []

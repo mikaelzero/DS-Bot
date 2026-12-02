@@ -1,10 +1,11 @@
 // Classic Agent mode sidebar, session header, and blank-session hero for the desktop
 // app's own interface (docs/plans/2026-11-21-own-frontend.md): a plain session list
 // (create, rename, archive) sharing the exact same conversation view and workspace right panel.
-import { createElement as h, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createElement as h, Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FishLogo } from '../../../ds-bot/src/client/dsh-primitives.js'
+import { AgentBadge } from '../../../ds-bot/src/client/agent-badge.js'
 import { t } from '../../../ds-bot/src/client/i18n.js'
-import { ArchiveIcon, DotsIcon, FolderIcon, PencilIcon, PlusIcon, SidebarIcon } from '../../../ds-bot/src/client/icons.js'
+import { ArchiveIcon, ChevronRightIcon, DotsIcon, FolderIcon, PencilIcon, PlusIcon, SidebarIcon } from '../../../ds-bot/src/client/icons.js'
 import { relativeShort } from '../../../ds-bot/src/client/text.js'
 import { activityTime } from '../../../ds-bot/src/shared/conversation-order.js'
 
@@ -126,10 +127,7 @@ function ClassicSessionRow({ session, agent, actions, renaming, readOnly }) {
     }, h(ArchiveIcon))) : null)
 }
 
-export function ClassicSidebar({ useRoster, useSessions, useSessionStatus, useUi, actions, wide, pluginRows }) {
-  const roster = useRoster(value => value)
-  const agent = (roster.agents ?? [])[0] ?? null
-  const readOnly = Boolean(roster.readOnly)
+function ClassicSessionList({ agent, actions, readOnly, useSessions, useSessionStatus, useUi }) {
   const renaming = useUi(value => value.renameAgent)
   const [showArchived, setShowArchived] = useState(false)
   const archived = Object.entries(agent?.archived ?? {})
@@ -162,6 +160,49 @@ export function ClassicSidebar({ useRoster, useSessions, useSessionStatus, useUi
     }))
   }, [infoKey, statusKey])
 
+  const activeId = sessions.find(session => session.active)?.id
+  const [expanded, setExpanded] = useState(activeId !== undefined || (archived.length > 0 && sessions.length === 0))
+  useLayoutEffect(() => { if (activeId !== undefined) setExpanded(true) }, [activeId])
+  const native = agent.engine !== undefined
+  const body = !native || expanded ? h(Fragment, null,
+    sessions.map(session => h(ClassicSessionRow, {
+      key: session.id,
+      session,
+      agent,
+      actions,
+      renaming: renaming === session.id,
+      readOnly,
+    })),
+    archived.length > 0 ? h('button', {
+      type: 'button', className: 'bt-agent-sub-row bt-agent-new', 'aria-expanded': showArchived,
+      onClick: () => setShowArchived(value => !value),
+    }, h(ArchiveIcon), h('span', { className: 'bt-agent-sub-title' }, t('Archived sessions'))) : null,
+    showArchived ? archived.map(([id, title]) => h('div', { key: id, className: 'bt-agent-sub-row', role: 'listitem' },
+      h('span', { className: 'bt-agent-sub-title' }, title || t('New session')),
+      !readOnly ? h('button', {
+        type: 'button', className: 'bt-soft bt-soft-sm',
+        onClick: () => { void actions.restoreAgentSession(agent.id, id).catch(error => actions.reportError?.(error, 'agent-restore')) },
+      }, t('Restore')) : null)) : null) : null
+  if (!native) return body
+  return h('div', { className: 'dsb-classic-group', role: 'group', 'aria-label': agent.name },
+    h('button', {
+      type: 'button', className: 'bt-agent-sub-row bt-agent-new', 'aria-expanded': expanded,
+      onClick: () => setExpanded(value => !value),
+    }, h(AgentBadge, { engine: agent.engine, size: 20 }), h('span', { className: 'bt-agent-sub-title' }, agent.name),
+    h('span', { 'aria-hidden': true, style: { rotate: expanded ? '90deg' : undefined } }, h(ChevronRightIcon))),
+    expanded ? h('button', {
+      type: 'button', className: 'bt-agent-sub-row bt-agent-new', disabled: readOnly,
+      onClick: () => { void actions.newAgentSession(agent.id).catch(error => actions.reportError?.(error, 'agent-session')) },
+    }, h(PlusIcon), h('span', { className: 'bt-agent-sub-title' }, t('New session'))) : null,
+    body)
+}
+
+export function ClassicSidebar({ useRoster, useSessions, useSessionStatus, useUi, actions, wide, pluginRows }) {
+  const roster = useRoster(value => value)
+  const groups = roster.agents ?? []
+  const agent = groups.find(group => group.engine === undefined) ?? null
+  const nativeGroups = groups.filter(group => group.engine !== undefined)
+  const readOnly = Boolean(roster.readOnly)
   const createSession = () => {
     if (readOnly) return
     const promise = agent
@@ -204,28 +245,14 @@ export function ClassicSidebar({ useRoster, useSessions, useSessionStatus, useUi
     h('span', { className: 'dsb-classic-new-label' }, t('New session'))),
     h('div', { className: 'dsb-classic-list', role: 'list', 'aria-label': t('Classic Agent mode') },
       pluginRows,
-      sessions.length === 0
+      !(agent?.sessions?.length) && nativeGroups.length === 0
         ? h('div', { className: 'dsb-classic-empty' },
           h('span', { className: 'dsb-classic-empty-mark', 'aria-hidden': true }, h(FishLogo, { size: 28 })),
           h('span', { className: 'dsb-classic-empty-text' }, t('No messages yet')))
-        : sessions.map(session => h(ClassicSessionRow, {
-          key: session.id,
-          session,
-          agent,
-          actions,
-          renaming: renaming === session.id,
-          readOnly,
-        })),
-      archived.length > 0 ? h('button', {
-        type: 'button', className: 'bt-agent-sub-row bt-agent-new', 'aria-expanded': showArchived,
-        onClick: () => setShowArchived(value => !value),
-      }, h(ArchiveIcon), h('span', { className: 'bt-agent-sub-title' }, t('Archived sessions'))) : null,
-      showArchived ? archived.map(([id, title]) => h('div', { key: id, className: 'bt-agent-sub-row', role: 'listitem' },
-        h('span', { className: 'bt-agent-sub-title' }, title || t('New session')),
-        !readOnly ? h('button', {
-          type: 'button', className: 'bt-soft bt-soft-sm',
-          onClick: () => { void actions.restoreAgentSession(agent.id, id).catch(error => actions.reportError?.(error, 'agent-restore')) },
-        }, t('Restore')) : null)) : null))
+        : null,
+      (agent ? [agent, ...nativeGroups] : nativeGroups).map(group => h(ClassicSessionList, {
+        key: group.id, agent: group, useSessions, useSessionStatus, useUi, actions, readOnly,
+      }))))
 }
 
 const NO_STATUS_MAP = new Map()
@@ -334,7 +361,7 @@ export function ClassicHeader({ sessionId, agent, useSessions, useSessionStatus,
     }, h(DotsIcon)) : null))
 }
 
-export function AgentEmptyHero({ cwd, actions, readOnly = false, noSession = false }) {
+export function AgentEmptyHero({ cwd, actions, agent, readOnly = false, noSession = false }) {
   const [hovering, setHovering] = useState(false)
   const folderName = folderBaseName(cwd)
   const canOpenFiles = typeof actions?.openFiles === 'function'
@@ -348,8 +375,10 @@ export function AgentEmptyHero({ cwd, actions, readOnly = false, noSession = fal
           if (canSwimOnHover(event)) setHovering(true)
         },
         onPointerLeave: () => setHovering(false),
-      }, h(FishLogo, { size: 36, className: 'dsb-agent-hero-fish', swim: hovering })),
-      h('h1', { className: 'dsb-agent-hero-title' }, 'DSH Agent')),
+      }, agent?.engine
+        ? h(AgentBadge, { engine: agent.engine, size: 36 })
+        : h(FishLogo, { size: 36, className: 'dsb-agent-hero-fish', swim: hovering })),
+      h('h1', { className: 'dsb-agent-hero-title' }, agent?.name ?? 'DSH Agent')),
     noSession
       ? h('button', {
         type: 'button',

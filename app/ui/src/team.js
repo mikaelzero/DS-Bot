@@ -252,7 +252,7 @@ export function createTeam() {
         const nextPart = target ? currentPart(target) : open
         if (nextPart && nextPart !== open) show(nextPart)
       } else if (surface.getSnapshot().mode === 'agent') {
-        const firstAgent = (indexed.agents ?? [])[0]
+        const firstAgent = indexed.agents?.find(agent => agent.sessions?.length > 0)
         const latest = firstAgent ? (latestAgentSession(firstAgent.id) ?? firstAgent.sessions?.[0]) : undefined
         if (latest) show(latest)
       } else {
@@ -538,7 +538,8 @@ export function createTeam() {
       surface.set({ mode: nextMode })
       const snap = roster.getSnapshot()
       if (nextMode === 'agent') {
-        const agent = (snap.agents ?? [])[0]
+        const agent = snap.agents?.find(group => group.sessions?.length > 0)
+          ?? snap.agents?.find(group => group.engine === undefined)
         if (lastAgentSession && snap.agentOf?.[lastAgentSession] !== undefined) {
           actions.openAgentSession(lastAgentSession)
           return
@@ -756,7 +757,7 @@ export function createTeam() {
     createClassicSession: (options = {}) => {
       const snap = roster.getSnapshot()
       if (snap.readOnly) return undefined
-      const agent = (snap.agents ?? [])[0]
+      const agent = snap.agents?.find(group => group.engine === undefined)
       return agent ? actions.newAgentSession(agent.id, options) : actions.addAgent(options)
     },
     startPresetCreator: async () => {

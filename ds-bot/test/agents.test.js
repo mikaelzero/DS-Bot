@@ -193,6 +193,57 @@ test('creating from a Bot can select a native engine without copying its chat', 
   }
   assert.equal(created.length, 3)
   assert.equal(rt.botOf('m1').model, 'local-codex-cli/gpt-5.1-codex')
+  const groups = (await call('state', {})).value.agents
+  assert.deepEqual(groups.map(group => [group.name, group.engine, group.sessions]), [
+    ['Codex CLI', codex, [codexId]],
+    ['Claude Code', claude, [claudeId]],
+    ['DSH Agent', undefined, [dshId]],
+  ])
+  const { value: blank } = await call('agent-session', { agentId: groups[0].id })
+  assert.deepEqual(configuredModels.at(-1), [blank.sessionId, { provider: codex, model: 'default' }])
+  assert.equal(rt.agentSessionEngine(blank.sessionId), codex)
+  assert.equal(rt.agentSessionSource(blank.sessionId), undefined)
+  assert.deepEqual(rt.agentOf(blank.sessionId).sessions, [codexId, blank.sessionId])
+})
+
+test('loading a mixed legacy group moves active and archived CLI sessions without changing their IDs', async (t) => {
+  const team = structuredClone(TEAM)
+  team.agents = {
+    legacy: {
+      id: 'legacy', name: 'DSH Agent', pinned: true, createdAt: 1,
+      sessions: ['dsh-chat', 'codex-chat'], archived: { 'claude-chat': 'Claude history', 'dsh-old': 'DSH history' },
+      sources: {
+        'dsh-chat': { name: 'Chief', instructions: 'DSH instructions' },
+        'codex-chat': { name: 'Chief', instructions: 'Codex instructions', localEngine: 'local-codex-cli' },
+        'claude-chat': { name: 'Chief', instructions: 'Claude instructions', localEngine: 'local-claude-code' },
+      },
+    },
+  }
+  const { call, stop, ctx, home, created } = start(team)
+  t.after(stop)
+  const restored = []
+  ctx.workspaceRegistry.archivedSessionIds = ['claude-chat', 'dsh-old']
+  ctx.workspaceRegistry.unarchiveSession = async id => { restored.push(id) }
+  const [dsh, codex, claude] = (await call('state', {})).value.agents
+  assert.equal(dsh.id, 'legacy')
+  assert.equal(dsh.pinned, true)
+  assert.deepEqual(dsh.sessions, ['dsh-chat'])
+  assert.deepEqual(dsh.archived, { 'dsh-old': 'DSH history' })
+  assert.deepEqual(codex.sessions, ['codex-chat'])
+  assert.deepEqual(claude.archived, { 'claude-chat': 'Claude history' })
+  assert.equal(rt.agentSessionSource('codex-chat').instructions, 'Codex instructions')
+  assert.equal(rt.agentSessionEngine('claude-chat'), 'local-claude-code')
+  assert.equal(rt.agentOf('claude-chat'), undefined)
+  assert.equal(rt.migrateAgentGroups(), false)
+  assert.deepEqual(created, [])
+  const result = await call('engine-archived-unarchive', { sessionId: 'claude-chat' })
+  assert.deepEqual(result.value, { sessionId: 'claude-chat', restored: true, adoptedAgentId: claude.id })
+  assert.deepEqual(restored, ['claude-chat'])
+  assert.equal(rt.agentOf('claude-chat').id, claude.id)
+  assert.match(ctx.sections.get('bot-identity').text({ agent: { id: 'claude-chat' } }), /Claude instructions/)
+  const saved = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')).agents
+  assert.deepEqual(saved[codex.id].sessions, ['codex-chat'])
+  assert.deepEqual(saved[claude.id].sessions, ['claude-chat'])
 })
 
 test('agent-chat pages the newest Session of the DSH Agent and refuses an unknown one', async (t) => {
@@ -502,7 +553,7 @@ test('agent-adopt takes an unowned Session and refuses team-owned ones', async (
   assert.equal((await call('agent-adopt', { agentId: agent.id, sessionId: 'fresh' })).ok, true)
   // A Bot's Session and an unknown Agent are refused.
   assert.equal((await call('agent-adopt', { agentId: agent.id, sessionId: 'm1' })).ok, false)
-  assert.equal((await call('agent-adopt', { agentId: 'none', sessionId: 'fresh2' })).error.message, 'Unknown DSH Agent')
+  assert.equal((await call('agent-adopt', { agentId: 'none', sessionId: 'fresh2' })).error.message, 'Unknown session group')
 })
 
 test('a Bot Session gets the team tools in its own scope; a DSH Agent Session gets none', async (t) => {

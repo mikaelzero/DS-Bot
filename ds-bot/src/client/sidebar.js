@@ -231,7 +231,7 @@ const RoomRow = memo(function RoomRow({ room, roster, actions, useSessions, useS
 
 const agentSessionTitle = session => (session.title === '' ? t('New session') : session.title)
 
-// One expanded DSH Agent Session row: title, relative stamp, rename field, and a
+// One expanded session row: title, relative stamp, rename field, and a
 // context menu for rename/archive.
 function AgentSessionRow({ session, agent, actions, renaming, index }) {
   const input = useRef(null)
@@ -279,8 +279,6 @@ function AgentSessionRow({ session, agent, actions, renaming, index }) {
   h('span', { className: 'bt-agent-sub-time' }, session.at > 0 ? relativeShort(session.at) : ''))
 }
 
-// The DSH Agent row: a plain dsh Session list lives in the Bot workspace, so it
-// sits among the Bots with the harness's own whale mark.
 function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, marked, onDragStart }) {
   const info = useSessions(list => JSON.stringify(agent.sessions.map((id) => {
     const row = list.byId[id]
@@ -311,7 +309,8 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
   const unread = sessions.some(session => session.unread) || (marked && !active)
   useMarkedUnread(agent.id, active, marked, actions)
   const preview = sessions[0] === undefined ? t('New session') : agentSessionTitle(sessions[0])
-  const label = ['DSH Agent', running ? t('Working') : '', unread ? t('Unread activity') : ''].filter(Boolean).join(', ')
+  const name = agent.name ?? 'DSH Agent'
+  const label = [name, running ? t('Working') : '', unread ? t('Unread activity') : ''].filter(Boolean).join(', ')
   const [showArchived, setShowArchived] = useState(false)
   const archived = Object.entries(agent.archived ?? {})
   const [expanded, setExpanded] = useState(active || (archived.length > 0 && sessions.length === 0))
@@ -322,15 +321,17 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
   return h('div', { className: 'bt-agent' },
     h('button', {
       type: 'button', className: 'bt-row', 'aria-label': label, 'aria-current': active ? 'page' : undefined,
-      'data-agent-id': agent.id, 'aria-expanded': wide ? open : undefined, title: wide ? undefined : 'DSH Agent',
+      'data-agent-id': agent.id, 'aria-expanded': wide ? open : undefined, title: wide ? undefined : name,
       draggable: wide && onDragStart ? true : undefined,
       onDragStart: wide && onDragStart ? event => onDragStart(event, agent.id) : undefined,
       onClick: wide ? () => setExpanded(value => !value) : () => actions.openAgent(agent.id),
       onContextMenu: (event) => { event.preventDefault(); actions.openMenu({ kind: 'agent', id: agent.id, x: event.clientX, y: event.clientY }) },
     },
-    h('span', { className: `bt-agent-ava${running ? ' bt-run' : ''}` }, h(FishLogo, { size: wide ? 22 : 24 })),
+    h('span', { className: `bt-agent-ava${running ? ' bt-run' : ''}` }, agent.engine
+      ? h(AgentBadge, { engine: agent.engine, size: wide ? 22 : 24 })
+      : h(FishLogo, { size: wide ? 22 : 24 })),
     wide ? h('span', { className: 'bt-row-body' },
-      h('span', { className: 'bt-row-name' }, 'DSH Agent'),
+      h('span', { className: 'bt-row-name' }, name),
       preview ? h('span', { className: 'bt-row-preview' }, preview) : null) : null,
     wide ? h('span', { className: 'bt-sec-chev', 'aria-hidden': true }, h(ChevronRightIcon)) : null,
     wide && unread && !active ? h('span', { className: 'bt-unread', 'aria-hidden': true })

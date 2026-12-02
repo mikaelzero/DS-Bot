@@ -56463,7 +56463,8 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
   const unread = sessions.some((session) => session.unread) || marked2 && !active;
   useMarkedUnread(agent.id, active, marked2, actions);
   const preview = sessions[0] === void 0 ? t("New session") : agentSessionTitle(sessions[0]);
-  const label = ["DSH Agent", running ? t("Working") : "", unread ? t("Unread activity") : ""].filter(Boolean).join(", ");
+  const name = agent.name ?? "DSH Agent";
+  const label = [name, running ? t("Working") : "", unread ? t("Unread activity") : ""].filter(Boolean).join(", ");
   const [showArchived, setShowArchived] = (0, import_react50.useState)(false);
   const archived = Object.entries(agent.archived ?? {});
   const [expanded, setExpanded] = (0, import_react50.useState)(active || archived.length > 0 && sessions.length === 0);
@@ -56483,7 +56484,7 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
         "aria-current": active ? "page" : void 0,
         "data-agent-id": agent.id,
         "aria-expanded": wide ? open : void 0,
-        title: wide ? void 0 : "DSH Agent",
+        title: wide ? void 0 : name,
         draggable: wide && onDragStart ? true : void 0,
         onDragStart: wide && onDragStart ? (event) => onDragStart(event, agent.id) : void 0,
         onClick: wide ? () => setExpanded((value) => !value) : () => actions.openAgent(agent.id),
@@ -56492,11 +56493,11 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
           actions.openMenu({ kind: "agent", id: agent.id, x: event.clientX, y: event.clientY });
         }
       },
-      (0, import_react50.createElement)("span", { className: `bt-agent-ava${running ? " bt-run" : ""}` }, (0, import_react50.createElement)(import_dsh_client_ui_primitives.FishLogo, { size: wide ? 22 : 24 })),
+      (0, import_react50.createElement)("span", { className: `bt-agent-ava${running ? " bt-run" : ""}` }, agent.engine ? (0, import_react50.createElement)(AgentBadge, { engine: agent.engine, size: wide ? 22 : 24 }) : (0, import_react50.createElement)(import_dsh_client_ui_primitives.FishLogo, { size: wide ? 22 : 24 })),
       wide ? (0, import_react50.createElement)(
         "span",
         { className: "bt-row-body" },
-        (0, import_react50.createElement)("span", { className: "bt-row-name" }, "DSH Agent"),
+        (0, import_react50.createElement)("span", { className: "bt-row-name" }, name),
         preview ? (0, import_react50.createElement)("span", { className: "bt-row-preview" }, preview) : null
       ) : null,
       wide ? (0, import_react50.createElement)("span", { className: "bt-sec-chev", "aria-hidden": true }, (0, import_react50.createElement)(ChevronRightIcon)) : null,
@@ -59590,14 +59591,15 @@ function visibleSidebarTargets(roster, sessionsById = {}, activeId = null, secti
   return targets;
 }
 function visibleClassicSessions(roster, sessionsById = {}) {
-  const agent = (roster?.agents ?? [])[0];
-  if (!agent) return [];
-  return (agent.sessions ?? []).map((sid, order) => ({
+  const groups = roster?.agents ?? [];
+  const dsh = groups.find((group) => group.engine === void 0);
+  const ordered = [...dsh ? [dsh] : [], ...groups.filter((group) => group.engine !== void 0)];
+  return ordered.flatMap((agent) => (agent.sessions ?? []).map((sid, order) => ({
     id: sid,
     agentId: agent.id,
     order,
     updatedAt: activityTime(sessionsById?.[sid]?.updatedAt)
-  })).sort((a, b2) => b2.updatedAt - a.updatedAt || b2.order - a.order);
+  })).sort((a, b2) => b2.updatedAt - a.updatedAt || b2.order - a.order));
 }
 
 // src/client/about.js
@@ -79574,14 +79576,14 @@ function CommandPalette({ start, token, roster, actions, useSessions }) {
     }))
   ];
   if (people.length) sections.push([t("Bots"), people]);
-  const agents = (roster.agents ?? []).filter(() => matchesName("DSH Agent")).map((agent) => ({
+  const agents = (roster.agents ?? []).filter((agent) => matchesName(agent.name ?? "DSH Agent")).map((agent) => ({
     key: agent.id,
-    avatar: (0, import_react92.createElement)("span", { className: "bt-palette-agent" }, (0, import_react92.createElement)(import_dsh_client_ui_primitives.FishLogo, { size: 18 })),
-    title: "DSH Agent",
-    subtitle: t("Plain dsh session"),
+    title: agent.name ?? "DSH Agent",
+    avatar: (0, import_react92.createElement)("span", { className: "bt-palette-agent" }, agent.engine ? (0, import_react92.createElement)(AgentBadge, { engine: agent.engine, size: 18 }) : (0, import_react92.createElement)(import_dsh_client_ui_primitives.FishLogo, { size: 18 })),
+    subtitle: agent.engine ? void 0 : t("Plain dsh session"),
     run: () => actions.openAgent(agent.id)
   }));
-  if (agents.length) sections.push(["DSH Agent", agents]);
+  if (agents.length) sections.push([t("Conversations"), agents]);
   const messages = JSON.parse(found).map(([id, turn, snippet, synthetic, role, messageId]) => {
     const bot = roster.byId[id];
     const room2 = rooms.get(id);
@@ -80157,7 +80159,7 @@ function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
       setCursor(0);
       inputRef.current?.focus();
     } });
-    if ((roster.agents ?? []).length === 0 && actions.addAgent) {
+    if (!(roster.agents ?? []).some((agent) => agent.engine === void 0) && actions.addAgent) {
       options.push({ key: "agent", icon: (0, import_react95.createElement)(import_dsh_client_ui_primitives.FishLogo, { size: 16 }), label: t("Add DSH Agent"), run: () => run2(async () => {
         await actions.addAgent();
         close();
@@ -81429,7 +81431,7 @@ function AgentMenu({ menu, roster, actions, leaving }) {
     ],
     sectionMoveItems(agent, roster, actions),
     [
-      [t("Remove DSH Agent"), TrashIcon, () => actions.removeAgent(agent.id), true]
+      [agent.engine ? t("Remove {name}", { name: agent.name }) : t("Remove DSH Agent"), TrashIcon, () => actions.removeAgent(agent.id), true]
     ]
   ].filter((group) => group.length > 0) : [
     [
@@ -81441,7 +81443,7 @@ function AgentMenu({ menu, roster, actions, leaving }) {
   ];
   return (0, import_react98.createElement)(
     "div",
-    { ref, className: "bt-menu", role: "menu", "aria-label": menu.kind === "agent" ? "DSH Agent" : t("Session actions"), style: place, "data-leaving": leaving || void 0 },
+    { ref, className: "bt-menu", role: "menu", "aria-label": menu.kind === "agent" ? agent.name ?? "DSH Agent" : t("Session actions"), style: place, "data-leaving": leaving || void 0 },
     groups.map((group, index) => (0, import_react98.createElement)(
       import_react98.Fragment,
       { key: index },

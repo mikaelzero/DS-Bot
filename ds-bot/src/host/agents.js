@@ -1,6 +1,4 @@
-// The DSH Agent: a team's one plain dsh entry, listed beside the Bots but not one of
-// them. Its Sessions are ordinary root Sessions in the DS Bot workspace, so they get
-// the whole dsh conversation surface and none of the team tools.
+// Independent root Sessions live in sidebar groups by engine and do not receive team tools.
 import { randomUUID } from 'node:crypto'
 import { AGENT_NAME, AGENT_SESSION_TITLE_MAX } from './constants.js'
 import { splitRef } from './text.js'
@@ -29,7 +27,7 @@ export function install(rt) {
   }
   const record = (agentId) => {
     const agent = rt.own(state.agents, agentId)
-    if (agent === undefined) throw new Error('Unknown DSH Agent')
+    if (agent === undefined) throw new Error('Unknown session group')
     return agent
   }
 
@@ -40,10 +38,56 @@ export function install(rt) {
     return result
   }
 
-  const newAgent = () => ({ id: randomUUID(), name: AGENT_NAME, sessions: [], createdAt: Date.now() })
-  const agentSessionSource = id => {
-    const agent = Object.values(state.agents)[0]
-    return rt.own(agent?.sources, id)
+  const agentGroupFor = engine => Object.values(state.agents).find(agent => agent.engine === engine)
+  const newAgent = (engine, createdAt = Date.now()) => ({
+    id: engine === undefined ? randomUUID() : `agent-${engine}`,
+    name: SESSION_ENGINES.find(option => option.id === engine)?.name ?? AGENT_NAME,
+    ...(engine === undefined ? {} : { engine }),
+    sessions: [], createdAt,
+  })
+  const archivedAgentOf = id => Object.values(state.agents).find(agent => Object.hasOwn(agent.archived ?? {}, id))
+  const owningGroup = id => agentOf(id) ?? archivedAgentOf(id)
+  const agentSessionSource = id => rt.own(owningGroup(id)?.sources, id)
+  const agentSessionEngine = id => owningGroup(id)?.engine
+
+  function migrateAgentGroups() {
+    const legacy = agentGroupFor(undefined)
+    if (legacy?.sources === undefined) return false
+    let migrated = false
+    for (const { id: engine } of SESSION_ENGINES) {
+      if (engine === 'dsh') continue
+      const matches = id => legacy.sources?.[id]?.localEngine === engine
+      const sessions = (legacy.sessions ?? []).filter(matches)
+      const archived = Object.entries(legacy.archived ?? {}).filter(([id]) => matches(id))
+      if (sessions.length === 0 && archived.length === 0) continue
+      const group = agentGroupFor(engine) ?? newAgent(engine, legacy.createdAt)
+      state.agents[group.id] = group
+      for (const id of sessions) {
+        if (!group.sessions.includes(id)) group.sessions.push(id)
+      }
+      if (archived.length > 0) group.archived = { ...Object.fromEntries(archived), ...group.archived }
+      group.sources ??= {}
+      for (const id of [...sessions, ...archived.map(([id]) => id)]) {
+        group.sources[id] ??= legacy.sources[id]
+        delete legacy.sources[id]
+        if (legacy.archived !== undefined) delete legacy.archived[id]
+      }
+      legacy.sessions = (legacy.sessions ?? []).filter(id => !sessions.includes(id))
+      migrated = true
+    }
+    return migrated
+  }
+
+  function checkEngine(engine) {
+    if (engine !== undefined && !rt.isLocalAgentAvailable?.(engine)) {
+      const name = SESSION_ENGINES.find(option => option.id === engine)?.name ?? engine
+      throw new Error(`${name} is not available on this host`)
+    }
+  }
+
+  async function selectGroupEngine(sessionId, engine) {
+    const modelScope = await rt.sessionModelScope?.(sessionId, {}, `${engine}/default`)
+    await rt.selectSessionModel(sessionId, { provider: engine, model: 'default' }, { modelScope })
   }
   const agentsView = () => Object.values(state.agents).map(({ sources, ...agent }) => ({
     ...agent,
@@ -58,9 +102,7 @@ export function install(rt) {
     const selected = SESSION_ENGINES.find(option => option.id === engine)
     if (selected === undefined) throw new Error('Unknown session engine')
     const localEngine = engine === 'dsh' ? undefined : engine
-    if (localEngine !== undefined && !rt.isLocalAgentAvailable?.(localEngine)) {
-      throw new Error(`${selected.name} is not available on this host`)
-    }
+    checkEngine(localEngine)
     const bot = { ...original }
     const sourceModel = bot.model ?? bot.appliedModel
     if (localEngine !== undefined && splitRef(sourceModel)?.provider !== localEngine) {
@@ -96,8 +138,8 @@ export function install(rt) {
       await rt.save({
         required: true,
         stage: () => {
-          const previous = Object.values(state.agents)[0]
-          agent = previous ?? newAgent()
+          const previous = agentGroupFor(localEngine)
+          agent = previous ?? newAgent(localEngine)
           const sources = agent.sources
           store()
           return () => {
@@ -119,20 +161,38 @@ export function install(rt) {
   async function createAgentSession(agentId, workspaceId, agentPreset) {
     writeCheck()
     const agent = record(agentId)
+    checkEngine(agent.engine)
     // A known workspace id wins (the Agent's latest Session may live outside the
     // team workspace after a workspace switch); anything else gets the team's own.
     const target = typeof workspaceId === 'string' && ctx.workspaceRegistry.get(workspaceId)
       ? workspaceId
       : await rt.ensureWorkspace()
-    const preset = typeof agentPreset === 'string' && agentPreset.trim() !== '' && agentPreset.trim().length <= 128
+    const preset = agent.engine === undefined && typeof agentPreset === 'string' && agentPreset.trim() !== '' && agentPreset.trim().length <= 128
       ? agentPreset.trim()
       : undefined
     const { sessionId } = await (rt.createManagedSession ?? ctx.sessionController.create.bind(ctx.sessionController))({
       workspaceId: target,
       ...(preset ? { agentPreset: preset } : {}),
     })
-    agent.sessions.push(sessionId)
-    await rt.save()
+    if (agent.engine !== undefined) {
+      try {
+        await selectGroupEngine(sessionId, agent.engine)
+        await rt.save({
+          required: true,
+          stage: () => {
+            agent.sessions.push(sessionId)
+            return () => { agent.sessions.pop() }
+          },
+          commit: () => { agent.sessions.push(sessionId) },
+        })
+      } catch (error) {
+        await ctx.workspaceRegistry.archiveSession(sessionId, { stopActivity: true }).catch(() => {})
+        throw error
+      }
+    } else {
+      agent.sessions.push(sessionId)
+      await rt.save()
+    }
     return sessionId
   }
 
@@ -155,8 +215,15 @@ export function install(rt) {
       await rt.resolveAgent(sessionId)
     }
     const owned = rt.selfOf(sessionId) !== undefined || rt.botOf(sessionId) !== undefined
-      || rt.roomOf(sessionId) !== undefined || agentOf(sessionId) !== undefined
+      || rt.roomOf(sessionId) !== undefined || owningGroup(sessionId) !== undefined
     if (owned) throw new Error('Session already belongs to the team')
+    if (agent.engine !== undefined) {
+      const resolved = await rt.resolveAgent(sessionId)
+      if (resolved.model?.current?.()?.provider !== agent.engine) {
+        checkEngine(agent.engine)
+        await selectGroupEngine(sessionId, agent.engine)
+      }
+    }
     agent.sessions.push(sessionId)
     await rt.save()
     return sessionId
@@ -164,7 +231,7 @@ export function install(rt) {
 
   async function addAgent(agentPreset) {
     writeCheck()
-    if (Object.keys(state.agents).length > 0) throw new Error('The team already has a DSH Agent')
+    if (agentGroupFor(undefined) !== undefined) throw new Error('The team already has a DSH Agent')
     const agent = newAgent()
     state.agents[agent.id] = agent
     try {
@@ -193,7 +260,7 @@ export function install(rt) {
   async function archiveAgentSession(agentId, sessionId) {
     writeCheck()
     const agent = record(agentId)
-    if (!agent.sessions.includes(sessionId)) throw new Error('Session does not belong to the DSH Agent')
+    if (!agent.sessions.includes(sessionId)) throw new Error('Session does not belong to this group')
     const title = typeof ctx.sessionTitle?.get === 'function'
       ? await rt.resolveAgent(sessionId).then(agent => ctx.sessionTitle.get(agent.session)?.title, () => undefined)
       : undefined
@@ -267,7 +334,7 @@ export function install(rt) {
   async function renameAgentSession(agentId, sessionId, title) {
     writeCheck()
     const agent = record(agentId)
-    if (!agent.sessions.includes(sessionId)) throw new Error('Session does not belong to the DSH Agent')
+    if (!agent.sessions.includes(sessionId)) throw new Error('Session does not belong to this group')
     const clean = String(title ?? '').trim()
     if (clean === '') throw new Error('A session needs a title')
     await (rt.withSessionLease ?? ((_id, fn) => fn()))(sessionId, async () => {
@@ -308,7 +375,7 @@ export function install(rt) {
   }
 
   Object.assign(rt, {
-    agentOf, agentById, agentsView, agentSessionSource, renameAgentSession,
+    agentOf, agentById, archivedAgentOf, agentsView, agentSessionSource, agentSessionEngine, migrateAgentGroups, renameAgentSession,
     addAgent: preset => changeAgent(() => addAgent(preset)),
     createAgentSession: (...args) => changeAgent(() => createAgentSession(...args)),
     createAgentSessionFromBot: (...args) => changeAgent(() => createAgentSessionFromBot(...args)),
