@@ -21,7 +21,7 @@ import { mergeRescuedDraft, readRescuedForChat } from '../../../ds-bot/src/clien
 import { QuestionDock } from '../../../ds-bot/src/client/questions.js'
 import { SecretDock } from '../../../ds-bot/src/client/secret-card.js'
 import { STORAGE } from '../../../ds-bot/src/client/storage.js'
-import { quoteMarkdown } from '../../../ds-bot/src/client/text-annotation.js'
+import { annotatedMessage } from '../../../ds-bot/src/client/text-annotation.js'
 import { WidgetDock } from '../../../ds-bot/src/client/widget-cell.js'
 import { WorkPauseDock } from '../../../ds-bot/src/client/work-pause-card.js'
 import { ApprovalDock } from './approval-dock.js'
@@ -41,6 +41,7 @@ import {
   trackInFlightUrls,
 } from './failed-send-bar.js'
 import { DesktopQueueDock } from './queue-dock.js'
+import { CardErrorBoundary } from './error-boundary.js'
 import { SubagentReadOnlyBar } from './subagent-viewer.js'
 
 const STAGED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
@@ -48,6 +49,8 @@ const FALLBACK_MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024
 // Fallback matching host STAGED_TOTAL_MAX (64 MB) when host limits are not yet hydrated.
 const FALLBACK_MAX_BATCH_BYTES = 64 * 1024 * 1024
 const stagedByteCost = (size, isImage) => (isImage ? Math.ceil(size / 3) * 4 : size)
+// These bytes can be reused for upload retries and in-memory drafts after the drop ends.
+const droppedFileReads = new WeakMap()
 
 export function attachmentLimitsOf(roster) {
   const raw = roster?.imageLimits
@@ -123,6 +126,31 @@ export function withdrawQueuedText({ chatId, chatKey, sessionId, text }) {
   const merged = mergeRescuedDraft(readSavedDraftText(chatId), incoming)
   draftRevisions.set(chatId, (draftRevisions.get(chatId) ?? 0) + 1)
   keepDraftText({ chatId, part: sessionId, text: merged })
+}
+
+function droppedItems(transfer, pathForFile) {
+  const files = Array.from(transfer.files ?? [])
+  const entries = Array.from(transfer.items ?? []).filter(item => item.kind === 'file')
+  const directories = entries.map(item => item.webkitGetAsEntry?.()?.isDirectory === true)
+  if (!directories.includes(true)) {
+    return { files: files.map((file, dropIndex) => ({ file, dropIndex })), paths: [], missingPath: false }
+  }
+
+  const attachments = []
+  const paths = []
+  let missingPath = false
+  for (const [index, item] of entries.entries()) {
+    const dropIndex = entries.length === files.length ? index : undefined
+    const file = files[dropIndex] ?? item.getAsFile()
+    if (directories[index]) {
+      const path = file && pathForFile?.(file)
+      if (path) paths.push(path)
+      else missingPath = true
+    } else if (file) {
+      attachments.push({ file, dropIndex })
+    }
+  }
+  return { files: attachments, paths, missingPath }
 }
 
 function makeUploadAbortError() {
@@ -202,6 +230,12 @@ export function bytesToBase64(bytes) {
 
 async function fileToBase64(file, signal) {
   if (signal?.aborted) throw makeUploadAbortError()
+  const droppedRead = droppedFileReads.get(file)
+  if (droppedRead) {
+    const base64 = await droppedRead
+    if (signal?.aborted) throw makeUploadAbortError()
+    if (base64 !== null) return base64
+  }
   if (typeof file?.arrayBuffer === 'function') {
     const buf = await file.arrayBuffer()
     if (signal?.aborted) throw makeUploadAbortError()
@@ -436,28 +470,6 @@ function AgentComposerPlus({ disabled, fileInput, actions }) {
     canTerminal ? h('button', { type: 'button', role: 'menuitem', onClick: openTerminal }, h(TerminalIcon), h('span', { className: 'bt-menu-label' }, t('Terminal'))) : null), document.body) : null)
 }
 
-function droppedItems(transfer, pathForFile) {
-  const files = Array.from(transfer.files ?? [])
-  const entries = Array.from(transfer.items ?? []).filter(item => item.kind === 'file')
-  const directories = entries.map(item => item.webkitGetAsEntry?.()?.isDirectory === true)
-  if (!directories.includes(true)) return { files, paths: [], missingPath: false }
-
-  const attachments = []
-  const paths = []
-  let missingPath = false
-  for (const [index, item] of entries.entries()) {
-    const file = item.getAsFile() ?? (entries.length === files.length ? files[index] : undefined)
-    if (directories[index]) {
-      const path = file && pathForFile?.(file)
-      if (path) paths.push(path)
-      else missingPath = true
-    } else if (file) {
-      attachments.push(file)
-    }
-  }
-  return { files: attachments, paths, missingPath }
-}
-
 export const Composer = memo(function Composer({ sessionId, botId, placeholder, disabled, running, onSend, onStop, addFilesRef, dropRef, withdrawRef, insertQuoteRef, actions, feed, useUi, useRoster, useWork, useSessions, useSessionQueues, useRescuedDrafts }) {
   const roster = useRoster(value => value)
   const bot = roster.byId?.[botId]
@@ -553,9 +565,8 @@ export const Composer = memo(function Composer({ sessionId, botId, placeholder, 
   const inputActions = useInput(field, textRef, setText, setCaret, noteDraftEdit)
   useEffect(() => {
     if (!insertQuoteRef) return undefined
-    insertQuoteRef.current = (raw) => {
-      const quoted = quoteMarkdown(String(raw ?? ''))
-      if (quoted === '') return false
+    insertQuoteRef.current = (raw, annotation = '') => {
+      const quoted = annotatedMessage(String(raw ?? ''), annotation)
       const existing = textRef.current ?? ''
       const prefix = existing === '' ? '' : existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n'
       return inputActions.insertText(`${prefix}${quoted}\n\n`, { start: existing.length, end: existing.length })
@@ -805,6 +816,10 @@ export const Composer = memo(function Composer({ sessionId, botId, placeholder, 
         continue
       }
       usedCost += cost
+      if (Number.isInteger(entry?.dropIndex) && !isImage) {
+        const read = globalThis.dsBotApp?.readDroppedFile?.(entry.dropIndex)
+        if (read) droppedFileReads.set(file, read.catch(() => null))
+      }
       const previewUrl = isImage && typeof URL?.createObjectURL === 'function' ? URL.createObjectURL(file) : null
       if (previewUrl) ownedUrlsRef.current.add(previewUrl)
       seqRef.current += 1
@@ -1778,24 +1793,31 @@ export const ComposerArea = memo(function ComposerArea({
     ? t('Pick a model and {name} can start.', { name })
     : name ? t('Message {name}', { name }) : t('Message')
 
+  const dock = (dockName, element) => h(CardErrorBoundary, {
+    name: `dock:${dockName}`,
+    resetKey: activeSessionId,
+    raised: true,
+    actions,
+  }, element)
+
   return h('div', { ref: composerRootRef, className: 'dsb-composer-root' },
-    !viewingSubagent ? h(MemoMemberDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useWork, useComputer, actions }) : null,
-    !viewingSubagent ? h(MemoModelChoiceDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, actions }) : null,
-    !viewingSubagent ? h(MemoQuestionDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, actions }) : null,
-    !isRoom && !viewingSubagent ? h(MemoWidgetDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, actions }) : null,
-    !isRoom && !viewingSubagent ? h(MemoSecretDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, actions }) : null,
-    !isRoom && !viewingSubagent ? h(MemoConnectorDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, actions }) : null,
-    !isRoom && !viewingSubagent ? h(MemoMailDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, actions }) : null,
-    !isRoom && !viewingSubagent ? h(MemoWorkPauseDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useWork, actions }) : null,
-    !isRoom && !viewingSubagent ? h(MemoHandoffDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, useBrowserHolds, useBrowserTabs, useBrowserPages, actions }) : null,
-    !isRoom && !viewingSubagent ? h(MemoComputerHandoffDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, useComputer, actions }) : null,
-    !isRoom && !viewingSubagent ? h(MemoAppAccessDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, useComputer, actions }) : null,
-    !isRoom && !viewingSubagent ? h(MemoApprovalDock, { botId, sessionId: activeSessionId, useWork, actions, readOnly }) : null,
-    !isRoom && !viewingSubagent ? h(MemoClassicPlanReviewDock, { sessionId: activeSessionId, useUserQuestions, useRoster: hooks.useRoster, actions, readOnly }) : null,
-    !isRoom && !viewingSubagent ? h(MemoClassicQuestionDock, { sessionId: activeSessionId, useUserQuestions, useRoster: hooks.useRoster, useConnection: hooks.useConnection, actions, readOnly }) : null,
-    !isRoom && !viewingSubagent && typeof actions.turnFacts === 'function' && typeof actions.watchTurns === 'function' ? h(MemoBtwDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, actions }) : null,
-    !isRoom && !viewingSubagent && typeof actions.turnFacts === 'function' && typeof actions.watchTurns === 'function' ? h(MemoLearningDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, actions }) : null,
-    !viewingSubagent ? h(MemoDesktopQueueDock, {
+    !viewingSubagent ? dock('member', h(MemoMemberDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useWork, useComputer, actions })) : null,
+    !viewingSubagent ? dock('model-choice', h(MemoModelChoiceDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, actions })) : null,
+    !viewingSubagent ? dock('question', h(MemoQuestionDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, actions })) : null,
+    !isRoom && !viewingSubagent ? dock('widget', h(MemoWidgetDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, actions })) : null,
+    !isRoom && !viewingSubagent ? dock('secret', h(MemoSecretDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, actions })) : null,
+    !isRoom && !viewingSubagent ? dock('connector', h(MemoConnectorDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, actions })) : null,
+    !isRoom && !viewingSubagent ? dock('mail', h(MemoMailDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, actions })) : null,
+    !isRoom && !viewingSubagent ? dock('work-pause', h(MemoWorkPauseDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useWork, actions })) : null,
+    !isRoom && !viewingSubagent ? dock('handoff', h(MemoHandoffDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, useBrowserHolds, useBrowserTabs, useBrowserPages, actions })) : null,
+    !isRoom && !viewingSubagent ? dock('computer-handoff', h(MemoComputerHandoffDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, useComputer, actions })) : null,
+    !isRoom && !viewingSubagent ? dock('app-access', h(MemoAppAccessDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, useCards, useHeldCards, useComputer, actions })) : null,
+    !isRoom && !viewingSubagent ? dock('approval', h(MemoApprovalDock, { botId, sessionId: activeSessionId, useWork, actions, readOnly })) : null,
+    !isRoom && !viewingSubagent ? dock('classic-plan', h(MemoClassicPlanReviewDock, { sessionId: activeSessionId, useUserQuestions, useRoster: hooks.useRoster, actions, readOnly })) : null,
+    !isRoom && !viewingSubagent ? dock('classic-question', h(MemoClassicQuestionDock, { sessionId: activeSessionId, useUserQuestions, useRoster: hooks.useRoster, useConnection: hooks.useConnection, actions, readOnly })) : null,
+    !isRoom && !viewingSubagent && typeof actions.turnFacts === 'function' && typeof actions.watchTurns === 'function' ? dock('btw', h(MemoBtwDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, actions })) : null,
+    !isRoom && !viewingSubagent && typeof actions.turnFacts === 'function' && typeof actions.watchTurns === 'function' ? dock('learning', h(MemoLearningDock, { sessionId: activeSessionId, useRoster: hooks.useRoster, actions })) : null,
+    !viewingSubagent ? dock('queue', h(MemoDesktopQueueDock, {
       sessionId: activeSessionId,
       running,
       readOnly,
@@ -1804,7 +1826,7 @@ export const ComposerArea = memo(function ComposerArea({
       actions,
       classic: isClassic,
       onWithdraw,
-    }) : null,
+    })) : null,
     viewingSubagent
       ? h(MemoSubagentReadOnlyBar, { onBack: popSubagent })
       : h(Composer, {

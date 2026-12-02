@@ -657,7 +657,7 @@ export function UserAttachments({ attachments, sessionId, parent, mode, ancestor
 // the history behind it. Roster, actions, bot, hooks and thinkingAt keep their object
 // identity across stream chunks, which is what the memo relies on.
 const UserRow = memo(function UserRow({ row, sessionId, parent, mode, ancestors, roster, actions, classic = false, onOpenFile, onRevealFolder }) {
-  const { shown, folded, control } = useFold(row.text ?? '', { markdown: false })
+  const { shown, folded, control, shownMentionRefs } = useFold(row.text ?? '', { markdown: false, mentionRefs: row.mentionRefs })
   const container = useRef(null)
   const [toolsOpen, setToolsOpen] = useState(false)
   const [revealedSecrets, setRevealedSecrets] = useState(() => new Set())
@@ -693,10 +693,13 @@ const UserRow = memo(function UserRow({ row, sessionId, parent, mode, ancestors,
   const body = h(UserMessageText, {
     text: shown,
     fullText: row.text ?? '',
+    time: row.time,
+    mentionRefs: shownMentionRefs,
     bots,
     revealedSecrets,
     onToggleSecret: toggleSecret,
     onOpenBot: actions?.openSession,
+    sessionId,
     onOpenFile,
     onRevealFolder,
   })
@@ -1006,6 +1009,8 @@ const AssistantRow = memo(function AssistantRow({
       lang,
       fold: FOLD_HUGE,
       time: flat || row.streaming || hasImages ? undefined : row.time,
+      mentionTime: row.time,
+      mentionRefsByText: row.mentionRefsByText,
       textInteractionSource: !row.streaming,
     })) : null,
     imageNodes ? h('div', { className: 'bt-astack dsb-asst-img-stack' },
@@ -1265,7 +1270,7 @@ function renderTranscriptRows({
           renderUserAttachments: renderEarlierUserAttachments,
           renderUserText: renderEarlierUserText,
           renderDeliverables: renderEarlierDeliverables,
-          wrapBotReply: classic ? undefined : wrapEarlierBotReply,
+          wrapBotReply: wrapEarlierBotReply,
         })
         : h(PartLine, { key: row.key, time: row.time })]
     }
@@ -1541,16 +1546,19 @@ export function SessionTranscript({
     () => (Array.isArray(roster?.bots) ? mentionableBots(roster, sessionId) : []),
     [roster, sessionId],
   )
-  const renderEarlierUserText = useCallback(({ text, fullText, revealedSecrets, onToggleSecret }) => h(UserMessageText, {
+  const renderEarlierUserText = useCallback(({ text, fullText, time, mentionRefs, revealedSecrets, onToggleSecret }) => h(UserMessageText, {
     text,
     fullText,
+    time,
+    mentionRefs,
     bots: earlierMentionBots,
     revealedSecrets,
     onToggleSecret,
     onOpenBot: actions?.openSession,
+    sessionId,
     onOpenFile: openSessionFile,
     onRevealFolder: revealSessionFolder,
-  }), [earlierMentionBots, actions, openSessionFile, revealSessionFolder])
+  }), [earlierMentionBots, actions, sessionId, openSessionFile, revealSessionFolder])
   const renderEarlierDeliverables = useCallback(row => h(DeliverablesRow, {
     row,
     sessionId: row.sessionId,
@@ -1691,7 +1699,7 @@ export function SessionTranscript({
       renderUserAttachments: renderEarlierUserAttachments,
       renderUserText: renderEarlierUserText,
       renderDeliverables: renderEarlierDeliverables,
-      wrapBotReply: classic ? undefined : wrapEarlierBotReply,
+      wrapBotReply: wrapEarlierBotReply,
     })] : []),
     ...projected,
     ...(feedbackDialog ? [feedbackDialog] : []),

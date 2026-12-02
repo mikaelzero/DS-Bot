@@ -25,7 +25,7 @@ import { canonicalExecPath } from './canonical-path.mjs'
 import { disk } from './copy-tree.mjs'
 import { configureIdentity } from './legacy.mjs'
 import { hostPort } from './host-port.mjs'
-import { captureStdio, LogFile } from './logs.mjs'
+import { captureStdio, flushBeforeQuit, LogFile } from './logs.mjs'
 import { locationsFile, readSavedLocations } from './locations.mjs'
 import { Pickers } from './picker-host.mjs'
 import { currentRootOf, driveOf, formatBytes, freeSpace, isEmptyTree, pickFrom, placeOf, rootOf, runningLow } from './place.mjs'
@@ -42,6 +42,7 @@ import { subframeNavigationAllowed } from './frame-navigation.mjs'
 import { zoomKey, zoomLevel } from './zoom-keys.mjs'
 import { matchForwardedShortcut } from './shortcut-match.mjs'
 import { detectInstalledApps, openInExternalApp, OpenInAppStore, withinRoot } from './open-in-app.mjs'
+import { readDroppedFile } from './dropped-file.mjs'
 
 installSocketTosGuard()
 
@@ -73,6 +74,7 @@ const IPC = {
   syncShortcuts: 'ds-bot:sync-shortcuts', shortcut: 'ds-bot:shortcut',
   openInAppList: 'ds-bot:open-in-app-list', openInAppOpen: 'ds-bot:open-in-app-open',
   chatFileAction: 'ds-bot:chat-file-action', startDrag: 'ds-bot:start-drag', copyImage: 'ds-bot:copy-image', saveImage: 'ds-bot:save-image',
+  readDroppedFile: 'ds-bot:read-dropped-file',
   systemLanguage: 'ds-bot:system-language',
   proxyGet: 'ds-bot:proxy-get', proxySet: 'ds-bot:proxy-set',
 }
@@ -271,9 +273,9 @@ let liveImportSeq = 0
 // The app's own folder and file picker, on the page of the window that asks (picker-host.mjs).
 const pickers = new Pickers({ ipcMain, getPath: name => app.getPath(name) })
 
-// The team window and the tray: closing the window hides it, the tray is the way back to it and
-// the tray's Quit is the one ordinary way out. Until the hand-off the start window is the one
-// showing, and the way back leads there.
+// The team window and the tray: closing the window hides it, the tray is the way back to it,
+// and quitting goes through the tray (or macOS's application menu Quit / ⌘Q). Until the hand-off
+// the start window is the one showing, and the way back leads there.
 const shell = createShell({
   electron: { app, Menu, Tray, powerMonitor },
   platform: process.platform,
@@ -324,7 +326,6 @@ if (canonical !== undefined) {
 } else {
   logs = new LogFile({ dir: join(app.getPath('userData'), 'logs') })
   rawOutput = captureStdio(logs)
-  app.once('will-quit', () => { logs.flush() })
   console.log(`DS Bot ${app.getVersion()} (${process.platform} ${process.arch}), Electron ${process.versions.electron}`)
   const bannerAt = Date.now()
   startWindow = new StartWindow({
@@ -395,9 +396,15 @@ if (canonical !== undefined) {
   // native). Until the team window shows, the failure page says it; after that it is logged, and
   // the team goes on.
   process.on('uncaughtException', (error) => {
-    if (startWindow.revealed) console.error(error)
-    else void fail(error)
+    if (startWindow.revealed) {
+      console.error(error)
+      logs.flush()
+    } else {
+      void fail(error)
+    }
   })
+  let quitStop
+  let quitLogs
   app.on('before-quit', (event) => {
     if (copying !== undefined) {
       // A copy is under way: it stops at a safe point, and the app goes on meanwhile.
@@ -412,10 +419,16 @@ if (canonical !== undefined) {
     shell.beginQuit()
     if (stopped || host === undefined) return
     event.preventDefault()
-    // The Host is already stopping: the quit follows it.
-    if (stopping) { void (hostStop ?? Promise.resolve()).then(() => { app.quit() }); return }
-    void stopHost().then(() => { app.quit() })
+    if (quitStop !== undefined) return
+    // The Host is stopping (or about to stop): drain logs after it stops, then quit once.
+    quitStop = (stopping ? (hostStop ?? Promise.resolve()) : stopHost())
+      .then(() => quitLogs.drain())
+      .finally(() => {
+        quitStop = undefined
+        app.quit()
+      })
   })
+  quitLogs = flushBeforeQuit(app, logs)
   app.whenReady().then(async () => {
     startupStep('whenReady', bannerAt)
     const trayAt = Date.now()
@@ -1062,6 +1075,9 @@ function handleIpc() {
     computerIndicator.update({ rows: list, labels })
     shell.setComputer(list)
   })
+  if (process.platform === 'darwin') {
+    ipcMain.handle(IPC.readDroppedFile, (event, path, size) => (fromWindow(event) ? readDroppedFile(path, size) : null))
+  }
   ipcMain.handle(IPC.idleSeconds, (event) => (fromWindow(event) ? powerMonitor.getSystemIdleTime() : 0))
   // The renderer knows which conversation is visible; focusing the window alone
   // does not mean a reply in another conversation has been seen.
@@ -1572,6 +1588,7 @@ function handleIpc() {
     if (action === 'reveal') {
       electronShell.showItemInFolder(resolved.target)
     } else if (action === 'browser' && !resolved.isDirectory && /\.html?$/iu.test(resolved.target)) {
+      if (process.platform === 'linux') return { preview: true }
       const browser = await app.getApplicationInfoForProtocol('https://example.com')
       if (!isAbsolute(browser.path)) throw new Error('Could not find the default browser')
       const kind = process.platform === 'darwin' ? 'mac-bundle' : 'browser-exe'
@@ -2260,28 +2277,25 @@ function trayImage() {
 
 function setMenu() {
   if (process.platform !== 'darwin') { Menu.setApplicationMenu(null); return }
-  const t = shellText()
-  // The application menu of macOS, without its Quit: the tray's Quit is the one ordinary way
-  // out. Only when the tray is not there does the menu carry one, so that the app can still
-  // be ended.
-  const items = [
-    { role: 'about' },
-    { type: 'separator' },
-    { role: 'services' },
-    { type: 'separator' },
-    { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
-  ]
-  if (!shell.hasTray()) {
-    items.push({ type: 'separator' }, { label: t.quit, click: () => { shell.quit() } })
-  }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: app.name, submenu: items },
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
     { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
   ]))
 }
 
-// The tray's and the menu's copy, in the app's language. On Windows the locale is known only once
-// the app is ready.
+// The tray's copy, in the app's language. On Windows the locale is known only once the app is
+// ready.
 function shellText() {
   return SHELL_TEXT[langOf(app.getLocale())]
 }
@@ -2304,6 +2318,7 @@ function openOutside(url) {
 // from starting: the page's update banner offers it.
 async function fail(error) {
   console.error(error)
+  logs?.flush()
   if (failed || stopping) return
   failed = true
   forgetHost()

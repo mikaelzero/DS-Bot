@@ -1,10 +1,18 @@
+import { activityTime, orderConversations } from '../shared/conversation-order.js'
 import { currentPart } from './text.js'
 
-const timestamp = value => Number.isFinite(value) && value > 0 ? value : 0
-
-export function sidebarActivityOf(roster, item, kind, stamps) {
-  const at = kind === 'agent'
-    ? (item.sessions ?? []).reduce((latest, id) => Math.max(latest, timestamp(stamps[id])), 0)
-    : Math.max(timestamp(stamps[currentPart(item)]), timestamp(kind === 'bot' ? roster.botTails?.[item.id]?.lastAt : item.lastAt))
-  return at || timestamp(item.createdAt)
+export function orderedTeamEntries(roster, updatedAtOf) {
+  const entries = [
+    ...(roster.bots ?? []).filter(bot => bot.id !== roster.mainBotId).map(item => ({ kind: 'bot', item })),
+    ...(roster.rooms ?? []).map(item => ({ kind: 'room', item })),
+    ...(roster.agents ?? []).map(item => ({ kind: 'agent', item })),
+  ]
+  return orderConversations(entries, ({ kind, item }) => {
+    if (kind !== 'agent') {
+      const savedAt = kind === 'bot' ? roster.botTails?.[item.id]?.lastAt : item.lastAt
+      return Math.max(activityTime(updatedAtOf(currentPart(item))), activityTime(savedAt))
+    }
+    const ids = Array.isArray(item.sessions) ? item.sessions : []
+    return ids.reduce((latest, id) => Math.max(latest, activityTime(updatedAtOf(id))), 0)
+  })
 }

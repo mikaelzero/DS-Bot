@@ -15,11 +15,12 @@ const ROUTE_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 // The protocols whose model-listing the pi-ai adapter can read. A route on any other
 // protocol has no refresh entry: the adapter would answer DISCOVERY_UNSUPPORTED.
 const LISTABLE_PROTOCOLS = new Set([...PROTOCOLS, 'google-generative-ai'])
+const canList = profile => LISTABLE_PROTOCOLS.has(profile?.api ?? 'openai-completions')
 // DeepSeek's Messages endpoint when neither the profile nor $DEEPSEEK_BASE_URL names one.
 const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/anthropic'
 // What an empty capacity field is worth on each adapter family, shown beside the field.
-const PI_AI_DEFAULTS = { contextWindow: 1000000, maxTokens: 128000, input: ['text'] }
-const DEEPSEEK_DEFAULTS = { contextWindow: 1000000, maxTokens: 256000, input: ['text'] }
+export const PI_AI_DEFAULTS = { contextWindow: 128000, maxTokens: 16384, input: ['text'] }
+export const DEEPSEEK_DEFAULTS = { contextWindow: 128000, maxTokens: 16384, input: ['text'] }
 const MAX_MODELS = 500
 // pi-ai guesses compatibility from the endpoint hostname and treats any unrecognized
 // gateway as OpenAI's own server (sending the `developer` role, `store: false`, and
@@ -549,7 +550,7 @@ export function install(rt) {
       // such entry; they are not named here.
       const listable = entry.settingsNs === PI_AI && profile !== undefined
         && typeof profile.baseURL === 'string' && profile.baseURL !== ''
-        && LISTABLE_PROTOCOLS.has(profile.api ?? 'openai-completions')
+        && canList(profile)
       const refreshable = listable && profileOf(entry, map, 'user') !== undefined
       const declared = (Array.isArray(profile?.models) ? profile.models : []).map(model => {
         const id = typeof model === 'string' ? model : model?.id
@@ -628,7 +629,7 @@ export function install(rt) {
       if (value !== undefined) profile[field] = value
     }
     const changes = new Map()
-    if (Array.isArray(profile.models) && (custom || usesGatewayCatalog(entry, profile))) {
+    if ((custom || profile.baseURL) && Array.isArray(profile.models)) {
       const route = catalogRoute(map.get(PI_AI), { ...profile, api: profile.api ?? catalogProtocol(provider) })
       profile.models = await Promise.all(profile.models.map(model => enrichModel(provider, route, model, changes)))
     }
@@ -637,6 +638,8 @@ export function install(rt) {
     await rememberEfforts(changes)
     if (key !== undefined) await credentials.set(ref, key)
     rt.dropCatalog()
+    rt.contextRuntime?.clearWindowCache?.()
+    rt.contextRuntime?.clearLearnedCeiling?.(provider)
   }
 
   function customProfile(body, known, protocols, allowed) {
@@ -814,7 +817,7 @@ export function install(rt) {
     const api = typeof profile?.api === 'string' ? profile.api : undefined
     // ChatGPT's route lists its models through its own sign-in, not an endpoint.
     const listable = family === 'pi-ai' && !isChatGPT && (declared || typeof profile?.baseURL === 'string')
-      ? LISTABLE_PROTOCOLS.has(api ?? 'openai-completions')
+      ? canList(profile)
       : false
     // A catalog route's installed models, read from the adapter's own registry without
     // asking the endpoint; a hand-declared route has none behind its list.
@@ -826,9 +829,41 @@ export function install(rt) {
       ? (Array.isArray(base.models) ? base.models : schemaDefault(section, ['models']) ?? [])
       : (Array.isArray(base.models) ? base.models : [])
     const number = (value, fallback) => (typeof value === 'number' && value > 0 ? value : fallback)
+    const rawInheritedPiAi = family === 'pi-ai' ? (() => {
+      try {
+        const rows = ctx.get?.('configEditor')?.configuration?.()
+        const row = Array.isArray(rows) ? rows.find(item => item?.entry?.options?.id === PI_AI) : undefined
+        return row?.inherited && typeof row.inherited === 'object' ? row.inherited : undefined
+      } catch {
+        return undefined
+      }
+    })() : undefined
+    const rawBasePiAi = rawInheritedPiAi?.providers?.[entry.provider]
+    const baseDefaultWindow = family === 'pi-ai'
+      ? (rawInheritedPiAi !== undefined
+          ? (rawBasePiAi?.defaultContextWindow !== undefined ? number(base.defaultContextWindow, undefined) : undefined)
+          : (base.defaultContextWindow !== 1_000_000 ? number(base.defaultContextWindow, undefined) : undefined))
+      : number(base.defaultContextWindow, undefined)
+    const baseDefaultMaxTokens = family === 'pi-ai'
+      ? (rawInheritedPiAi !== undefined
+          ? (rawBasePiAi?.defaultMaxTokens !== undefined ? number(base.defaultMaxTokens, undefined) : undefined)
+          : (base.defaultMaxTokens !== 128_000 ? number(base.defaultMaxTokens, undefined) : undefined))
+      : number(base.defaultMaxTokens, undefined)
+    const explicitDefaultWindow = number(user.defaultContextWindow, baseDefaultWindow)
+    const explicitDefaultMaxTokens = number(user.defaultMaxTokens, baseDefaultMaxTokens)
     const defaults = family === 'deepseek'
-      ? { contextWindow: number(profile?.defaultContextWindow, DEEPSEEK_DEFAULTS.contextWindow), maxTokens: number(profile?.maxTokens, DEEPSEEK_DEFAULTS.maxTokens), input: DEEPSEEK_DEFAULTS.input }
-      : { contextWindow: number(profile?.defaultContextWindow, PI_AI_DEFAULTS.contextWindow), maxTokens: number(profile?.defaultMaxTokens, PI_AI_DEFAULTS.maxTokens), input: Array.isArray(profile?.defaultInput) && profile.defaultInput.length > 0 ? profile.defaultInput : PI_AI_DEFAULTS.input }
+      ? {
+          contextWindow: explicitDefaultWindow ?? number(profile?.defaultContextWindow, DEEPSEEK_DEFAULTS.contextWindow),
+          maxTokens: number(user.maxTokens, number(base.maxTokens, number(profile?.maxTokens, DEEPSEEK_DEFAULTS.maxTokens))),
+          input: DEEPSEEK_DEFAULTS.input,
+        }
+      : {
+          // DSH's llm-pi-ai schema fills 1,000,000 / 128,000 on `value` when neither
+          // user nor base declared defaults; surface DS Bot's conservative defaults instead.
+          contextWindow: explicitDefaultWindow ?? (profile?.defaultContextWindow !== 1_000_000 ? number(profile?.defaultContextWindow, PI_AI_DEFAULTS.contextWindow) : PI_AI_DEFAULTS.contextWindow),
+          maxTokens: explicitDefaultMaxTokens ?? (profile?.defaultMaxTokens !== 128_000 ? number(profile?.defaultMaxTokens, PI_AI_DEFAULTS.maxTokens) : PI_AI_DEFAULTS.maxTokens),
+          input: Array.isArray(profile?.defaultInput) && profile.defaultInput.length > 0 ? profile.defaultInput : PI_AI_DEFAULTS.input,
+        }
     const retry = fields.includes('retryPolicy') ? retryShapeOf(section, sectionPath(entry, 'retryPolicy')) : undefined
     const reasoningLevels = family === 'pi-ai' && declared ? reasoningLevelsOf(section) : []
     return {
@@ -912,12 +947,18 @@ export function install(rt) {
     const user = profileOf(entry, map, 'user') ?? {}
     const patch = body?.patch && typeof body.patch === 'object' ? body.patch : {}
     const ops = []
+    const changes = new Map()
     for (const [field, raw] of Object.entries(patch)) {
       if (!fields.includes(field)) throw invalid(`${provider} cannot change ${field} here`)
       let value = raw === null ? undefined : cleanField(field, raw, { family, declared: entry.declared === true, protocols: protocolsOf(map.get(PI_AI)) })
       if (field === 'models' && value !== undefined && provider === CHATGPT_PROVIDER) {
         const saved = new Set((Array.isArray(user.models) ? user.models : []).map(model => model?.id))
         value = await chatgptEfforts(value, saved, map)
+      }
+      if (field === 'models' && value !== undefined && family === 'pi-ai' && usesGatewayCatalog(entry, { ...user, ...patch })) {
+        const effective = { ...profile, ...patch }
+        const route = catalogRoute(section, { ...effective, api: effective.api ?? catalogProtocol(provider) })
+        value = await Promise.all(value.map(model => enrichModel(provider, route, model, changes)))
       }
       if (value === undefined) {
         if (user[field] !== undefined) ops.push({ op: 'unset', path: sectionPath(entry, field) })
@@ -981,6 +1022,7 @@ export function install(rt) {
       if (ops.length > 0) {
         try {
           await settings.mutate(entry.settingsNs, ops, section?.revision)
+          await rememberEfforts(changes)
         } catch (error) {
           if (error?.code === 'SETTINGS_CONFLICT' || error?.code === 'settings/conflict') throw stale()
           throw error
@@ -990,7 +1032,12 @@ export function install(rt) {
       if (newKey !== undefined) await credentials.set(newKey.ref, newKey.value)
     } finally {
       if (ops.length > 0 || dropRef !== undefined || newKey !== undefined) rt.dropCatalog()
+      if (ops.length > 0) {
+        rt.contextRuntime?.clearWindowCache?.()
+        rt.contextRuntime?.clearLearnedCeiling?.(provider)
+      }
     }
+    return provider
   }
 
   // Replace only one provider's models, merging what each one already stores (ChatGPT's
@@ -1007,7 +1054,7 @@ export function install(rt) {
     if (profileOf(entry, map, 'user') === undefined) throw invalid(`${provider} cannot be changed here`)
     const profile = profileOf(entry, map)
     const listable = typeof profile?.baseURL === 'string' && profile.baseURL !== ''
-      && LISTABLE_PROTOCOLS.has(profile.api ?? 'openai-completions')
+      && canList(profile)
     if (!listable) throw invalid(`${provider} has no model list to refresh here`)
     const section = map.get(PI_AI)
     if (body.revision !== undefined && section !== undefined && body.revision !== section.revision) {
@@ -1070,6 +1117,8 @@ export function install(rt) {
     await settings.mutate(PI_AI, [{ op: 'set', path: [...entry.settingsPath, 'models'], value: models }], section?.revision)
     await rememberEfforts(changes)
     rt.dropCatalog()
+    rt.contextRuntime?.clearWindowCache?.()
+    rt.contextRuntime?.clearLearnedCeiling?.(provider)
   }
 
   // Only a route the user added goes; its key goes with it when it is the one this page
@@ -1091,12 +1140,12 @@ export function install(rt) {
       const info = await credentials.describe(ref)
       if (info.configured && info.writable) await credentials.unset(ref)
     }
+    rt.contextRuntime?.clearWindowCache?.()
+    rt.contextRuntime?.clearLearnedCeiling?.(provider)
   }
 
   const editRoute = edit => input => queueRouteWrite(() => edit(input)).then(providersView)
-  Object.assign(rt, {
-    keyRefs, missingKeys, providersView, providerDetail, setProviderKey, clearProviderKey, discoverModels,
-    addProvider: editRoute(addProvider), saveProviderModels: editRoute(saveProviderModels), removeProvider: editRoute(removeProvider),
-    saveProvider: body => queueRouteWrite(() => saveProvider(body)).then(() => providerDetail(body.provider)),
-  })
+  Object.assign(rt, { keyRefs, missingKeys, providersView, setProviderKey, clearProviderKey, discoverModels,
+    providerDetail, saveProvider: input => queueRouteWrite(() => saveProvider(input)).then(providerDetail),
+    addProvider: editRoute(addProvider), saveProviderModels: editRoute(saveProviderModels), removeProvider: editRoute(removeProvider) })
 }
