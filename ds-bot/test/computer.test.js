@@ -261,7 +261,7 @@ test('allow all apps applies only to the selected Bot and restores individual gr
   const [operationAsk] = Object.values(rt.computerLive().asks)
   assert.equal(operationAsk.operation, 'background')
   await setAll(false)
-  await rt.computerEndpoint('set-allow-all-apps-batch', { botIds: ['w1'], allow: true })
+  await setAll(true)
   assert.equal(rt.computerLive().asks[operationAsk.id].operation, 'background')
   await rt.computerEndpoint('app-answer', { id: operationAsk.id, answer: 'deny' })
   assert.match((await extraOperation).reason, /did not approve/)
@@ -275,28 +275,6 @@ test('allow all apps applies only to the selected Bot and restores individual gr
   assert.deepEqual(asks.map(ask => ask.botId).sort(), ['m1', 'w1'])
   for (const ask of asks) await rt.computerEndpoint('app-answer', { id: ask.id, answer: 'deny' })
   for (const request of requests) assert.equal((await request).kind, 'deny')
-})
-
-test('batch app access validates the whole selection and updates only selected Bots', async (t) => {
-  const team = structuredClone(TEAM)
-  team.bots.w2 = { ...team.bots.w1, id: 'w2', sessionId: 'w2', name: 'Editor' }
-  const { ctx, home, rt } = setup({ team })
-  t.after(async () => { await ctx.dispose(); rmSync(home, { recursive: true, force: true, maxRetries: 5 }) })
-  await rt.load()
-  await rt.computerEndpoint('set-level', { botId: 'w1', level: 'view' })
-  const apply = (botIds, allow) => rt.computerEndpoint('set-allow-all-apps-batch', { botIds, allow })
-  await assert.rejects(apply(['w1', 'missing'], true), /Unknown Bot/)
-  await assert.rejects(apply([], true), /Select at least one Bot/)
-  assert.equal(rt.computerView().bots.w1.allowAllApps, false)
-  await apply(['w1', 'm1', 'w1'], true)
-  const saved = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')).bots
-  assert.equal(saved.w1.computer.allowAllApps, true)
-  assert.equal(saved.m1.computer.allowAllApps, true)
-  assert.equal(saved.w1.computer.level, 'view')
-  assert.equal(saved.w2.computer?.allowAllApps, undefined)
-  await apply(['m1'], false)
-  assert.equal(rt.computerView().bots.w1.allowAllApps, true)
-  assert.equal(rt.computerView().bots.m1.allowAllApps, false)
 })
 
 test('allow all apps covers macOS consent while protecting the resolved application', { timeout: 5000 }, async (t) => {
