@@ -7,7 +7,7 @@ import { isMainOf, sectionCollapsed } from './sources.js'
 import { currentPart, previewOf, relativeShort } from './text.js'
 import { activityTime } from '../shared/conversation-order.js'
 import { orderedTeamEntries } from './sidebar-order.js'
-import { PlusIcon, SearchIcon, SidebarIcon, GearIcon, PinMarkIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, ChevronRightIcon, DotsIcon, FolderIcon, ArchiveIcon } from './icons.js'
+import { PlusIcon, SearchIcon, SidebarIcon, GearIcon, PinMarkIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, ChevronRightIcon, DotsIcon, FolderIcon, ArchiveIcon, CheckIcon, SpinnerIcon } from './icons.js'
 import { lookOf, MAIN_LOOK } from './characters.js'
 import { botState, lastTurnFailed, latestTurnOf, BotMark, BotAvatar, RoomAvatar } from './mark.js'
 export { botPendingOf } from './mark.js'
@@ -265,6 +265,7 @@ function AgentSessionRow({ session, agent, actions, renaming, index }) {
         onBlur: () => commit(true),
       }))
   }
+  const status = session.running ? 'running' : session.unread && !session.active ? 'completed' : undefined
   return h('button', {
     type: 'button', className: 'bt-agent-sub-row', 'aria-current': session.active ? 'page' : undefined, style: { '--i': index },
     onClick: () => actions.openAgentSession(session.id),
@@ -276,6 +277,10 @@ function AgentSessionRow({ session, agent, actions, renaming, index }) {
   },
   h('span', { className: 'bt-agent-sub-title' }, agentSessionTitle(session),
     agent.sourceNames?.[session.id] ? h('small', { className: 'bt-agent-sub-time bt-agent-sub-source' }, agent.sourceNames[session.id]) : null),
+  status ? h('span', {
+    className: 'bt-session-mark', 'data-status': status, role: 'img',
+    'aria-label': t(status === 'running' ? 'Working' : 'Completed'),
+  }, h(status === 'running' ? SpinnerIcon : CheckIcon)) : null,
   h('span', { className: 'bt-agent-sub-time' }, session.at > 0 ? relativeShort(session.at) : ''))
 }
 
@@ -1708,6 +1713,11 @@ export const SIDEBAR_CSS = `
 .bt-agent-sub-row:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
 .bt-agent-sub-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-agent-sub-time{flex:none;font-size:11px;color:var(--bt-ink-3)}
+.bt-session-mark{flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--bt-green)}
+.bt-session-mark svg{width:14px;height:14px}
+.bt-session-mark[data-status=running] svg{animation:bt-session-spin .9s linear infinite}
+@keyframes bt-session-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.bt-session-mark[data-status=running] svg{animation:none}}
 .bt-agent-sub-source{display:block;overflow:hidden;text-overflow:ellipsis}
 .bt-agent-new{color:var(--bt-ink-3)}
 .bt-agent-new svg{width:14px;height:14px;flex:none}

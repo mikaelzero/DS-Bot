@@ -30662,6 +30662,11 @@ function createFeedController({
       streamingReply.clear();
       lastGroupNoticeSeq.clear();
     }
+    if (event === "agent-turn" && data?.sessionId) {
+      const { sessionId, running, replied } = data;
+      const away = shown.getSnapshot() !== sessionId || isCovered(ui.getSnapshot());
+      setStatus(sessionId, { running: running === true, completionUnread: running !== true && replied === true && away });
+    }
     if (event === "message" && data?.sessionId && data.item) {
       const { sessionId, item } = data;
       const text = item.kind === "bot" || item.kind === "user" ? item.text : "";
@@ -56408,6 +56413,7 @@ function AgentSessionRow({ session, agent, actions, renaming, index }) {
       })
     );
   }
+  const status = session.running ? "running" : session.unread && !session.active ? "completed" : void 0;
   return (0, import_react50.createElement)(
     "button",
     {
@@ -56428,6 +56434,12 @@ function AgentSessionRow({ session, agent, actions, renaming, index }) {
       agentSessionTitle(session),
       agent.sourceNames?.[session.id] ? (0, import_react50.createElement)("small", { className: "bt-agent-sub-time bt-agent-sub-source" }, agent.sourceNames[session.id]) : null
     ),
+    status ? (0, import_react50.createElement)("span", {
+      className: "bt-session-mark",
+      "data-status": status,
+      role: "img",
+      "aria-label": t(status === "running" ? "Working" : "Completed")
+    }, (0, import_react50.createElement)(status === "running" ? SpinnerIcon : CheckIcon)) : null,
     (0, import_react50.createElement)("span", { className: "bt-agent-sub-time" }, session.at > 0 ? relativeShort(session.at) : "")
   );
 }
@@ -57918,6 +57930,11 @@ var SIDEBAR_CSS = `
 .bt-agent-sub-row:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
 .bt-agent-sub-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-agent-sub-time{flex:none;font-size:11px;color:var(--bt-ink-3)}
+.bt-session-mark{flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--bt-green)}
+.bt-session-mark svg{width:14px;height:14px}
+.bt-session-mark[data-status=running] svg{animation:bt-session-spin .9s linear infinite}
+@keyframes bt-session-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.bt-session-mark[data-status=running] svg{animation:none}}
 .bt-agent-sub-source{display:block;overflow:hidden;text-overflow:ellipsis}
 .bt-agent-new{color:var(--bt-ink-3)}
 .bt-agent-new svg{width:14px;height:14px;flex:none}

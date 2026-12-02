@@ -5,7 +5,7 @@ import { createElement as h, Fragment, useLayoutEffect, useMemo, useRef, useStat
 import { FishLogo } from '../../../ds-bot/src/client/dsh-primitives.js'
 import { AgentBadge } from '../../../ds-bot/src/client/agent-badge.js'
 import { t } from '../../../ds-bot/src/client/i18n.js'
-import { ArchiveIcon, ChevronRightIcon, DotsIcon, FolderIcon, PencilIcon, PlusIcon, SidebarIcon } from '../../../ds-bot/src/client/icons.js'
+import { ArchiveIcon, CheckIcon, ChevronRightIcon, DotsIcon, FolderIcon, PencilIcon, PlusIcon, SidebarIcon, SpinnerIcon } from '../../../ds-bot/src/client/icons.js'
 import { relativeShort } from '../../../ds-bot/src/client/text.js'
 import { activityTime } from '../../../ds-bot/src/shared/conversation-order.js'
 
@@ -81,6 +81,7 @@ function ClassicSessionRow({ session, agent, actions, renaming, readOnly }) {
       }))
   }
 
+  const status = session.running ? 'running' : session.unread && !session.active ? 'completed' : undefined
   return h('div', {
     className: 'dsb-classic-row',
     role: 'listitem',
@@ -99,7 +100,10 @@ function ClassicSessionRow({ session, agent, actions, renaming, readOnly }) {
       actions.openMenu?.({ kind: 'agent-session', id: session.id, agentId: agent.id, x: event.clientX, y: event.clientY })
     },
   },
-  session.running ? h('span', { className: 'dsb-classic-dot', 'aria-hidden': true }) : null,
+  status ? h('span', {
+    className: 'bt-session-mark', 'data-status': status, role: 'img',
+    'aria-label': t(status === 'running' ? 'Working' : 'Completed'),
+  }, h(status === 'running' ? SpinnerIcon : CheckIcon)) : null,
   source ? h('span', { className: 'dsb-classic-title' }, sessionLabel(session),
     h('small', { className: 'dsb-classic-time dsb-classic-source' }, source))
     : h('span', { className: 'dsb-classic-title' }, sessionLabel(session)),
@@ -150,6 +154,7 @@ function ClassicSessionList({ agent, actions, readOnly, useSessions, useSessionS
   const statusKey = useSessionStatus(map => JSON.stringify(sessionIds.map(id => ({
     id,
     running: map.get(id)?.running === true,
+    unread: map.get(id)?.completionUnread === true,
   }))))
 
   const sessions = useMemo(() => {
@@ -157,6 +162,7 @@ function ClassicSessionList({ agent, actions, readOnly, useSessions, useSessionS
     return JSON.parse(infoKey).map(entry => ({
       ...entry,
       running: statuses[entry.id]?.running ?? entry.running,
+      unread: statuses[entry.id]?.unread === true,
     }))
   }, [infoKey, statusKey])
 

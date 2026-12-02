@@ -276,14 +276,27 @@ test('a running DSH Agent shows in the work view, and stop-agent cancels its tur
   const agent = (await call('add-agent')).value
   assert.equal((await call('stop-agent', { agentId: agent.id })).value, false)
   const cancels = []
+  const updates = []
+  rt.publishFeed = (event, data) => { if (event === 'agent-turn') updates.push(data) }
   rt.resolveAgent = async sessionId => ({ cancel: reason => cancels.push([sessionId, reason.kind]) })
   const emit = async event => { for (const listener of ctx.listeners.get('session/event') ?? []) await listener({ id: agent.sessions[0] }, event) }
   await emit({ type: 'turn/start', time: 5, data: { turn: 1 } })
   assert.equal((await call('state', {})).value.work.agents[agent.id].since, 5)
   assert.equal((await call('stop-agent', { agentId: agent.id })).value, true)
   assert.deepEqual(cancels, [[agent.sessions[0], 'user']])
-  await emit({ type: 'turn/end', data: { turn: 1 } })
+  const reply = turn => ({ type: 'assistant/message', data: { turn, message: { content: [{ type: 'text', text: 'a reply' }] } } })
+  await emit(reply(1))
+  await emit({ type: 'turn/end', data: { turn: 1, reason: { kind: 'aborted' } } })
   assert.deepEqual(rt.agentWorkView(), {})
+  await emit({ type: 'turn/start', data: { turn: 2 } })
+  await emit(reply(2))
+  await emit({ type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
+  assert.deepEqual(updates, [
+    { sessionId: agent.sessions[0], running: true },
+    { sessionId: agent.sessions[0], running: false, replied: false },
+    { sessionId: agent.sessions[0], running: true },
+    { sessionId: agent.sessions[0], running: false, replied: true },
+  ])
 })
 
 test('a team holds at most one DSH Agent', async (t) => {
