@@ -339,10 +339,12 @@ export function install(rt) {
     const known = usable ? await ctx.workspaceRegistry.resolveByPath(dir) : undefined
     const place = known !== undefined ? { workspaceId: known.id } : usable ? { cwd: dir } : { workspaceId: await ensureWorkspace() }
     const { sessionId } = await (rt.createManagedSession ?? ctx.sessionController.create.bind(ctx.sessionController))({ ...place, ...preset })
-    await (rt.withSessionLease ?? ((_id, fn) => fn()))(sessionId, async () => {
-      const agent = await rt.resolveAgent(sessionId)
-      await ctx.sessionTitle.rename(agent.session, title)
-    })
+    if (title !== undefined) {
+      await (rt.withSessionLease ?? ((_id, fn) => fn()))(sessionId, async () => {
+        const agent = await rt.resolveAgent(sessionId)
+        await ctx.sessionTitle.rename(agent.session, title)
+      })
+    }
     return sessionId
   }
 

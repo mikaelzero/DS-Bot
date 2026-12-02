@@ -7,7 +7,7 @@ import { isMainOf, sectionCollapsed } from './sources.js'
 import { currentPart, previewOf, relativeShort } from './text.js'
 import { activityTime } from '../shared/conversation-order.js'
 import { orderedTeamEntries } from './sidebar-order.js'
-import { PlusIcon, SearchIcon, SidebarIcon, GearIcon, PinMarkIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, ChevronRightIcon, DotsIcon, FolderIcon } from './icons.js'
+import { PlusIcon, SearchIcon, SidebarIcon, GearIcon, PinMarkIcon, SwitchIcon, CloudDownloadIcon, SignInIcon, SignOutIcon, ChevronRightIcon, DotsIcon, FolderIcon, ArchiveIcon } from './icons.js'
 import { lookOf, MAIN_LOOK } from './characters.js'
 import { botState, lastTurnFailed, latestTurnOf, BotMark, BotAvatar, RoomAvatar } from './mark.js'
 export { botPendingOf } from './mark.js'
@@ -274,7 +274,8 @@ function AgentSessionRow({ session, agent, actions, renaming, index }) {
       actions.openMenu({ kind: 'agent-session', id: session.id, agentId: agent.id, x: event.clientX, y: event.clientY })
     },
   },
-  h('span', { className: 'bt-agent-sub-title' }, agentSessionTitle(session)),
+  h('span', { className: 'bt-agent-sub-title' }, agentSessionTitle(session),
+    agent.sourceNames?.[session.id] ? h('small', { className: 'bt-agent-sub-time bt-agent-sub-source' }, agent.sourceNames[session.id]) : null),
   h('span', { className: 'bt-agent-sub-time' }, session.at > 0 ? relativeShort(session.at) : ''))
 }
 
@@ -286,7 +287,7 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
     return {
       id,
       // A blank Session's title is the workspace folder name; show the label instead.
-      title: row?.blank === true ? '' : (row?.displayTitle ?? row?.title ?? ''),
+      title: row?.title ?? (row?.blank === true ? '' : (row?.displayTitle ?? '')),
       at: activityTime(row?.updatedAt),
       running: row?.running === true,
       active: (row?.retainedBy?.mainView ?? 0) > 0,
@@ -310,7 +311,9 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
   useMarkedUnread(agent.id, active, marked, actions)
   const preview = sessions[0] === undefined ? t('New session') : agentSessionTitle(sessions[0])
   const label = ['DSH Agent', running ? t('Working') : '', unread ? t('Unread activity') : ''].filter(Boolean).join(', ')
-  const open = active && wide
+  const [showArchived, setShowArchived] = useState(false)
+  const archived = Object.entries(agent.archived ?? {})
+  const open = wide && (active || (archived.length > 0 && sessions.length === 0))
   return h('div', { className: 'bt-agent' },
     h('button', {
       type: 'button', className: 'bt-row', 'aria-label': label, 'aria-current': active ? 'page' : undefined,
@@ -335,7 +338,17 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
         sessions.map((session, index) => h(AgentSessionRow, {
           key: session.id, session, agent, actions, index: index + 1,
           renaming: renaming === session.id,
-        })))) : null)
+        })),
+        archived.length > 0 ? h('button', {
+          type: 'button', className: 'bt-agent-sub-row bt-agent-new', 'aria-expanded': showArchived,
+          onClick: () => setShowArchived(value => !value),
+        }, h(ArchiveIcon), h('span', { className: 'bt-agent-sub-title' }, t('Archived sessions'))) : null,
+        showArchived ? archived.map(([id, title]) => h('div', { key: id, className: 'bt-agent-sub-row' },
+          h('span', { className: 'bt-agent-sub-title' }, title || t('New session')),
+          h('button', {
+            type: 'button', className: 'bt-soft bt-soft-sm',
+            onClick: () => { void actions.restoreAgentSession(agent.id, id).catch(error => actions.reportError(error, 'agent-restore')) },
+          }, t('Restore')))) : null)) : null)
 }
 
 function renderSidebarEntry(entry, rowProps, markedUnread, onDragStart) {
@@ -1688,6 +1701,7 @@ export const SIDEBAR_CSS = `
 .bt-agent-sub-row:focus-visible{outline:2px solid var(--bt-accent);outline-offset:-2px}
 .bt-agent-sub-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bt-agent-sub-time{flex:none;font-size:11px;color:var(--bt-ink-3)}
+.bt-agent-sub-source{display:block;overflow:hidden;text-overflow:ellipsis}
 .bt-agent-new{color:var(--bt-ink-3)}
 .bt-agent-new svg{width:14px;height:14px;flex:none}
 .bt-agent-edit{padding:3px 10px 3px 4px}

@@ -367,7 +367,7 @@ export function install(rt) {
     // model-visible history; the side panel reads them here.
     sideChats: rt.sideView?.() ?? {},
     // The team's DSH Agent (at most one): plain dsh Sessions, not Bots.
-    agents: Object.values(state.agents),
+    agents: rt.agentsView?.() ?? Object.values(state.agents),
     // Sidebar sections that group Bots, group chats and the DSH Agent by workflow.
     sections: state.sections ?? [],
     // Key names and who may use them; values never leave the host.
@@ -1060,12 +1060,19 @@ export function install(rt) {
         case 'agent-session':
           await rt.load()
           return ok({ sessionId: await rt.createAgentSession(body.agentId, body.workspaceId, body.agentPreset) })
+        case 'agent-session-from-bot':
+          await rt.load()
+          return ok({ sessionId: await rt.createAgentSessionFromBot(body.botId) })
         case 'agent-adopt':
           await rt.load()
           return ok({ sessionId: await rt.adoptAgentSession(body.agentId, body.sessionId) })
         case 'agent-archive':
           await rt.load()
           await rt.archiveAgentSession(body.agentId, body.sessionId)
+          return ok(true)
+        case 'agent-restore':
+          await rt.load()
+          await rt.restoreAgentSession(body.agentId, body.sessionId)
           return ok(true)
         case 'agent-rename':
           await rt.load()

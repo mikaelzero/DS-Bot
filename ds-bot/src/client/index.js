@@ -640,6 +640,10 @@ export function apply(ctx) {
       setPlain(true)
       show(sessionId)
     },
+    addAgentSessionFromBot: async (botId) => {
+      const { sessionId } = await after(call('agent-session-from-bot', { botId }))
+      actions.openAgentSession(sessionId)
+    },
     addAgent: async () => {
       const agent = await after(call('add-agent'))
       if (agent?.sessions?.[0] !== undefined) actions.openAgentSession(agent.sessions[0])
@@ -663,7 +667,7 @@ export function apply(ctx) {
         const pending = pendingAgentSession.get(agentId)
         if (pending !== undefined && list.byId[pending] !== undefined) pendingAgentSession.delete(agentId)
         const reuse = agentSessionToReuse(list, latest, pending)
-        if (reuse !== undefined) {
+        if (reuse !== undefined && agent.sourceNames?.[reuse] === undefined) {
           actions.openAgentSession(reuse)
           return reuse
         }
@@ -682,6 +686,7 @@ export function apply(ctx) {
       if (rest.length > 0) actions.openAgent(agentId)
       else if (roster.getSnapshot().mainBotId) actions.openSession(roster.getSnapshot().mainBotId)
     },
+    restoreAgentSession: (agentId, sessionId) => after(call('agent-restore', { agentId, sessionId })),
     renameAgentSession: (agentId, sessionId, title) => after(call('agent-rename', { agentId, sessionId, title })),
     // Removing the Agent archives every Session it owns; one of them may fill the
     // main view, and it must not stay there wearing the Bot surface afterwards.
