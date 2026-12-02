@@ -297,7 +297,7 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
     }
   }).sort((a, b) => b.at - a.at)))
   const statusInfo = useSessionStatus(map => JSON.stringify(agent.sessions.map(id => ({
-    id, running: map.get(id)?.running === true, unread: map.get(id)?.completionUnread === true,
+    id, running: map.get(id)?.running, unread: map.get(id)?.completionUnread === true,
   }))))
   const sessions = useMemo(() => {
     const statuses = Object.fromEntries(JSON.parse(statusInfo).map(entry => [entry.id, entry]))
@@ -332,12 +332,13 @@ function AgentRow({ agent, actions, useSessions, useSessionStatus, useUi, wide, 
       onClick: wide ? () => setExpanded(value => !value) : () => actions.openAgent(agent.id),
       onContextMenu: (event) => { event.preventDefault(); actions.openMenu({ kind: 'agent', id: agent.id, x: event.clientX, y: event.clientY }) },
     },
-    h('span', { className: `bt-agent-ava${running ? ' bt-run' : ''}` }, agent.engine
+    h('span', { className: 'bt-agent-ava' }, agent.engine
       ? h(AgentBadge, { engine: agent.engine, size: wide ? 22 : 24 })
       : h(FishLogo, { size: wide ? 22 : 24 })),
     wide ? h('span', { className: 'bt-row-body' },
       h('span', { className: 'bt-row-name' }, name),
       preview ? h('span', { className: 'bt-row-preview' }, preview) : null) : null,
+    running && !open ? h('span', { className: 'bt-session-mark bt-agent-group-mark', 'data-status': 'running', 'aria-hidden': true }, h(SpinnerIcon)) : null,
     wide ? h('span', { className: 'bt-sec-chev', 'aria-hidden': true }, h(ChevronRightIcon)) : null,
     wide && unread && !active ? h('span', { className: 'bt-unread', 'aria-hidden': true })
       : !wide && unread && !active ? h('span', { className: 'bt-dot', 'aria-hidden': true }) : null),
@@ -1701,8 +1702,7 @@ export const SIDEBAR_CSS = `
 /* The DSH Agent row and its expanding Session list. The black whale is the
    harness's own mark, so the row reads as "plain dsh" next to the Bot marks. */
 .bt-agent-ava{flex:none;width:36px;height:36px;border-radius:50%;corner-shape:round;display:inline-flex;align-items:center;justify-content:center;background:transparent;color:var(--bt-ink)}
-.bt-agent-ava.bt-run{animation:bt-agent-pulse 1.4s ease-in-out infinite}
-@keyframes bt-agent-pulse{0%,100%{opacity:1}50%{opacity:.55}}
+.bt-rail .bt-agent-group-mark{position:absolute;inset-inline-end:6px;inset-block-start:6px}
 .bt-agent-sub{display:grid;grid-template-rows:0fr;transition:grid-template-rows ${SPRING_SHAPE.duration}ms ${SPRING_SHAPE.easing}}
 .bt-agent-sub[data-open]{grid-template-rows:1fr}
 .bt-agent-sub-in{overflow:hidden;min-height:0;margin-left:44px}
@@ -1791,5 +1791,5 @@ export const SIDEBAR_CSS = `
 .bt-menu-color-dot:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
 .bt-sec-add-menu{max-width:260px}
 .bt-sec-add-list{display:flex;flex-direction:column;gap:2px;max-height:240px;overflow-y:auto}
-@media (prefers-reduced-motion:reduce){.bt-sec-body,.bt-sec-chev,.bt-sec-act,.bt-rail-folder{transition:none}.bt-sec-pile,.bt-agent-ava.bt-run{animation:none}}
+@media (prefers-reduced-motion:reduce){.bt-sec-body,.bt-sec-chev,.bt-sec-act,.bt-rail-folder{transition:none}.bt-sec-pile{animation:none}}
 `

@@ -153,7 +153,7 @@ function ClassicSessionList({ agent, actions, readOnly, useSessions, useSessionS
 
   const statusKey = useSessionStatus(map => JSON.stringify(sessionIds.map(id => ({
     id,
-    running: map.get(id)?.running === true,
+    running: map.get(id)?.running,
     unread: map.get(id)?.completionUnread === true,
   }))))
 
@@ -190,11 +190,13 @@ function ClassicSessionList({ agent, actions, readOnly, useSessions, useSessionS
         onClick: () => { void actions.restoreAgentSession(agent.id, id).catch(error => actions.reportError?.(error, 'agent-restore')) },
       }, t('Restore')) : null)) : null) : null
   if (!native) return body
+  const loading = !expanded && sessions.some(session => session.running)
   return h('div', { className: 'dsb-classic-group', role: 'group', 'aria-label': agent.name },
     h('button', {
       type: 'button', className: 'bt-agent-sub-row bt-agent-new', 'aria-expanded': expanded,
       onClick: () => setExpanded(value => !value),
     }, h(AgentBadge, { engine: agent.engine, size: 20 }), h('span', { className: 'bt-agent-sub-title' }, agent.name),
+    loading ? h('span', { className: 'bt-session-mark', 'data-status': 'running', role: 'img', 'aria-label': t('Working') }, h(SpinnerIcon)) : null,
     h('span', { 'aria-hidden': true, style: { rotate: expanded ? '90deg' : undefined } }, h(ChevronRightIcon))),
     expanded ? h('button', {
       type: 'button', className: 'bt-agent-sub-row bt-agent-new', disabled: readOnly,

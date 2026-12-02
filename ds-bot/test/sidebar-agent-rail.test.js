@@ -40,7 +40,7 @@ const walk = (node, match, out = []) => {
 const classes = node => String(node.props?.className ?? '').split(' ')
 
 // The DSH Agent row as the sidebar draws it, run one level down into its own elements.
-function agentRow(wide, byId = { session: {} }) {
+function agentRow(wide, byId = { session: {} }, statuses = new Map()) {
   const ids = Object.keys(byId)
   const agent = { id: 'agent', sessions: ids, createdAt: 3 }
   const roster = { bots: [], rooms: [], agents: [agent], byId: {}, roomsById: {}, ready: true }
@@ -50,7 +50,7 @@ function agentRow(wide, byId = { session: {} }) {
     actions, useSidebarPref: () => (wide ? 'open' : 'rail'),
     useRoster: pick => pick(roster), useUi: pick => pick({ unread: {} }), useRegistry: pick => pick({}),
     useSessions: pick => pick({ ids, byId }), useUpdate: () => ({}),
-    useSessionStatus: pick => pick(new Map()),
+    useSessionStatus: pick => pick(statuses),
   })
   const [row] = walk(tree, node => node.type?.name === 'AgentRow')
   assert.ok(row !== undefined, 'the sidebar draws the DSH Agent row')
@@ -87,4 +87,16 @@ test('the Agent row sorts valid activity before untimed sessions', () => {
   })
   const rows = walk(root, node => node.type?.name === 'AgentSessionRow')
   assert.deepEqual(rows.map(row => row.props.session.id), ['newer', 'older', 'invalid', 'negative'])
+})
+
+
+test('a collapsed Agent group shows one spinner while any child session is running', () => {
+  const busy = new Map([['background', { running: true }]])
+  const marks = row => walk(row, node => classes(node).includes('bt-agent-group-mark'))
+  const rows = { idle: {}, background: {} }
+  assert.equal(marks(agentRow(true, rows, busy)).length, 1)
+  assert.equal(marks(agentRow(false, rows, busy)).length, 1)
+  assert.equal(marks(agentRow(true, rows)).length, 0)
+  assert.equal(marks(agentRow(true, { ...rows, idle: { retainedBy: { mainView: 1 } } }, busy)).length, 0)
+  assert.equal(marks(agentRow(true, { background: { running: true } })).length, 1)
 })
