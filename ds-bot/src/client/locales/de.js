@@ -1,6 +1,9 @@
 // German (de) localization for DS Bot client and DSH settings namespaces.
 
 export const DE = {
+  "Reported back": "Rückmeldung erhalten",
+  "Asked to start the promised work": "Bot zum Beginn der angekündigten Arbeit aufgefordert",
+  "Work did not start after a retry.": "Die Arbeit wurde auch nach einem weiteren Versuch nicht begonnen.",
   'Enter while running': 'Enter während der Ausführung',
   'Queue': 'Warteschlange',
   'Steer': 'Eingreifen',

@@ -318,7 +318,7 @@ function decide(body) {
   // note); only a fresh opener or "[Stopped by" ends it. A spliced "[Message
   // from X]" is taken into account there; it is answered in a turn of its own.
   const longOpener = messages.findLastIndex(m => m.role === 'user' && !isResults(m) && /^长任务\s*\d+/.test(textOf(m.content).trimStart()))
-  if (longOpener !== -1 && /^\[(?:Message|Reply|Work(?:\s+#W\d+)?(?:\s+completed\s+by|\s+from)) /.test(userText)) {
+  if (longOpener !== -1 && /^\[(?:Message|Reply|Work(?:\s+#W\d+)?(?:\s+(?:reported|completed)\s+by|\s+from)) /.test(userText)) {
     const task = /^长任务\s*(\d+)(?:\s+(\d+))?/.exec(textOf(messages[longOpener].content).trimStart())
     const steps = Number(task[1])
     const size = Number(task[2] ?? 4)
@@ -536,7 +536,7 @@ function decide(body) {
   }
   let match
   if (/^\[Work #W\d+ from [^\n]+\]\nroute-contract: check backup/.test(userText)) return [text('route-contract: backup complete')]
-  if ((match = /^\[Work #W\d+ completed by (.+?) · [^\n]+\]\nroute-contract: backup complete/.exec(userText))) {
+  if ((match = /^\[Work #W\d+ (?:reported|completed) by (.+?) · [^\n]+\]\nroute-contract: backup complete/.exec(userText))) {
     return [tool('delegate_work', { to: match[1], goal: 'route-contract: acknowledgement' })]
   }
   if ((match = /^\[(?:Message|Work) from ([^\]·]+?) · the user sees your reply here\]/.exec(userText))) {
@@ -550,13 +550,13 @@ function decide(body) {
   if ((match = /^\[(?:Message|Work(?:\s+#W\d+)?) from ([^\]·]+?)(?: · [^\]]*)?\]/.exec(userText))) {
     return [text(`给 ${match[1]} 的回复：\n- 先做：把现有材料理一遍\n- 需要用户提供：目标和截止时间（尚未聊过）\n- 节奏：确认后每天同步一次`)]
   }
-  if ((match = /^\[(?:Reply from|Work(?:\s+#W\d+)? completed by) ([^\]·]+?)(?: · [^\n]*)?\]\n.* could not answer your message: its model call failed \(([^)]+)\)/.exec(userText))) {
+  if ((match = /^\[(?:Reply from|Work(?:\s+#W\d+)? (?:reported|completed) by) ([^\]·]+?)(?: · [^\n]*)?\]\n.* could not answer your message: its model call failed \(([^)]+)\)/.exec(userText))) {
     return [text(`${match[1]} 这次没能回答：它的模型调用出错了（${match[2]}）。可能是 API 密钥失效，请检查它用的模型设置。`)]
   }
-  if ((match = /^\[(?:Reply from|Work(?:\s+#W\d+)? completed by) ([^\]·]+?) · [^[\]]*for the work ([^\]]+?) asked you for/.exec(userText))) {
+  if ((match = /^\[(?:Reply from|Work(?:\s+#W\d+)? (?:reported|completed) by) ([^\]·]+?) · [^[\]]*for the work ([^\]]+?) asked you for/.exec(userText))) {
     return [text(`${match[1]} 交回了，我把结果交给 ${match[2]}。`)]
   }
-  if ((match = /^\[(?:Reply from|Work(?:\s+#W\d+)? completed by) ([^\]·]+?)(?: · [^\n]*)?\]/.exec(userText))) {
+  if ((match = /^\[(?:Reply from|Work(?:\s+#W\d+)? (?:reported|completed) by) ([^\]·]+?)(?: · [^\n]*)?\]/.exec(userText))) {
     return [text(`${match[1]} 回话了：目标和截止时间都还没和你聊过，它没法凭空开工。`), tool('ask_user', { question: '下一步怎么走？', detail: '没有目标之前它只能空转。', options: ['现在告诉我目标', '先去跟它聊', '先搁着'] })]
   }
   if ((match = /(?:创建|创|建|新建|create)\s*(?:一个|个)?\s*(?:叫|名为)?\s*[「“"]?([^」”"\s，,。]+?)[」”"]?\s*(?:的)?\s*bot/i.exec(userText)) && isMain && tools.has('create_bot')) {

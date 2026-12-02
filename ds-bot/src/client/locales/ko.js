@@ -1,6 +1,9 @@
 // Korean (ko) localization for DS Bot client and DSH settings namespaces.
 
 export const KO = {
+  "Reported back": "결과 보고됨",
+  "Asked to start the promised work": "예고한 작업을 시작하도록 다시 요청했습니다",
+  "Work did not start after a retry.": "다시 시도한 후에도 작업이 시작되지 않았습니다.",
   'Enter while running': '실행 중 Enter',
   'Queue': '대기열',
   'Steer': '즉시 개입',

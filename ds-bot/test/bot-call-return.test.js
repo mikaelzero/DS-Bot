@@ -192,7 +192,7 @@ test('a closed result cannot create another root delegation without its work ref
   await settled(() => (agents.get('a')?.calls.length ?? 0) >= 1)
 
   const reply1 = agents.get('a').calls[0][1]
-  assert.match(textOf(reply1.content), /^\[Work #W1 completed by Writer · closed/)
+  assert.match(textOf(reply1.content), /^\[Work #W1 reported by Writer · closed/)
 
   // Chief wakes on W1 completion, runs 0 work tools, and tries to bounce "好。" back to Writer.
   emit('a', 'turn/start', { turn: 2 })
@@ -205,6 +205,42 @@ test('a closed result cannot create another root delegation without its work ref
   const next = await tool('delegate_work', { to: 'Writer', goal: 'Which backup can be restored?', follow_up_to: '#W1' }, 'a')
   assert.match(next, /^Delegated work #W2/)
   assert.equal(agents.get('b').calls.at(-1)[1].source.follows, 'W1')
+})
+
+test('a private promise gets one visible continuation and a second empty promise records why work stopped', async t => {
+  const { rt, agentOf, emit, stop } = await start()
+  t.after(stop)
+  const agent = agentOf('a')
+  function finish(turn, source, answer, reason = 'completed', usedTool = false) {
+    emit('a', 'turn/start', { turn })
+    emit('a', 'user/message', { source, content: textBlock('继续执行') })
+    if (usedTool) {
+      emit('a', 'tool/call', { callId: 'read-1', name: 'read', arguments: '{}' })
+      emit('a', 'tool/result', { callId: 'read-1' })
+    }
+    emit('a', 'assistant/message', assistantText(answer))
+    emit('a', 'turn/end', { turn, reason: { kind: reason } })
+  }
+  const user = { kind: 'user' }
+  const promise = '我现在直接动手修改，不再转派。'
+  finish(1, user, promise)
+  await settled(() => agent.calls.length === 1)
+  const retry = agent.calls[0][1]
+  assert.equal(retry.source.role, 'work-retry')
+  assert.equal(retry.source.retried, true)
+  finish(2, retry.source, promise)
+  assert.equal(rt.botOf('a').failures.a.code, 'WORK_NOT_STARTED')
+  finish(3, user, '还在等审批。')
+  finish(4, user, promise, 'aborted')
+  finish(5, user, promise, 'completed', true)
+  finish(6, user, "I'll check if you authorize it.")
+  await delay(50)
+  assert.equal(agent.calls.length, 1)
+  assert.equal(rt.botOf('a').failures?.a, undefined)
+  finish(7, user, '继续推进。前面反复派单没有完成开发，我直接接手生产私网接口适配。')
+  await settled(() => agent.calls.length === 2)
+  finish(8, agent.calls[1][1].source, '已修改。', 'completed', true)
+  assert.equal(rt.botOf('a').failures?.a, undefined)
 })
 
 test('different goals with real results do not hit a fixed rework limit', async (t) => {
@@ -926,6 +962,7 @@ test('P1 #2, P1 #3, P1 #5: hard-signal stagnation pause/resume, client HEADER/RE
 
   // Client HEADER stripping, RELAY_ROLES, BROWSER_ALLOWED, and displayItems silent hiding parity.
   assert.equal(stripHeader('[Work #W1 completed by Writer · closed]\n实际结果'), '实际结果')
+  assert.equal(stripHeader('[Work #W1 reported by Writer · closed]\n实际结果'), '实际结果')
   assert.equal(stripHeader('[Note from Chief · FYI only, no reply needed]\n备忘内容'), '备忘内容')
   assert.equal(stripHeader('[Stopped by Chief · no reply needed]\n停止原因'), '停止原因')
   assert.equal(isRelayContext({ source: { kind: 'bot', role: 'ask_back', senderSessionId: 'b' } }), true)

@@ -1118,7 +1118,7 @@ test('replies a post waits for are work handed on: the answer to the Bot that as
   assert.match(text(report), /Writer: 文档没问题。/)
   host.finish('a', 'Writer 看过了，没问题。')
   await settle(() => host.agentOf('c').calls.length === 1)
-  assert.match(text(host.agentOf('c').calls[0]), /^\[Work #W\d+ completed by Chief[^\n]*\]\nWriter 看过了，没问题。$/)
+  assert.match(text(host.agentOf('c').calls[0]), /^\[Work #W\d+ reported by Chief[^\n]*\]\nWriter 看过了，没问题。$/)
 })
 
 // Giving up a wait for a group report settles the wait immediately in SQLite so the caller
@@ -1822,7 +1822,7 @@ test('a reply to a message a group Session sent comes back there, and its turn p
   host.emit('c', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
   await settle(() => host.agentOf('gb').calls.length === 1)
   assert.deepEqual(host.agentOf('b').calls, [])
-  assert.match(text(host.begin('gb')), /^\[Work(?:\s+#W\d+)? completed by Tester[^\n]*\]\nok/)
+  assert.match(text(host.begin('gb')), /^\[Work(?:\s+#W\d+)? reported by Tester[^\n]*\]\nok/)
   host.finish('gb', 'Tester 说可以，我继续。')
   await settle(() => host.agentOf('r1').calls.length === 1)
   const post = host.takePost()
@@ -2814,7 +2814,7 @@ test('deleting a working Bot clears its activity and tells the Bots waiting for 
   await settle(() => host.agentOf('a').calls.length === 1 && host.agentOf('c').calls.length === 1)
   const replyA = host.agentOf('a').calls[0]
   assert.deepEqual([replyA.source.role, replyA.source.replyTo], ['reply', 'x1'])
-  assert.match(text(replyA), /^\[Work(?:\s+#W\d+)? completed by Writer[^\n]*\]\nWriter was deleted before it could answer your message\.$/)
+  assert.match(text(replyA), /^\[Work(?:\s+#W\d+)? reported by Writer[^\n]*\]\nWriter was deleted before it could answer your message\.$/)
   const replyC = host.agentOf('c').calls[0]
   assert.match(text(replyC), /Writer was deleted/)
   // The stopped turn ends after the delete; it brings nothing back.

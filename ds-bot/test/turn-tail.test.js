@@ -93,6 +93,7 @@ test('the turn tail entry notes when the turn ended and shows the pause before t
   const clock = { b: { 3: { first: 1_000, end: 2_000 }, 4: { first: 2_000 + 60 * 60 * 1000 } } }
   const out = TurnTailCell({
     turn: finished,
+    useRoster: select => select({ byId: {} }),
     sessionId: 'b',
     useTurnClock: select => select(clock),
     useUi: () => undefined,
