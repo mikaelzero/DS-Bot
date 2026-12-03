@@ -601,70 +601,7 @@ async function chat(cdp) {
   }
   await sleep(1000)
   console.log(`check-packed: chat ${JSON.stringify(await evaluate('document.body.innerText.slice(-200)'))}`)
-  await checkBotBasedSession(evaluate, until, main, cdp)
   if (process.platform === 'darwin') await checkComputerHelper(evaluate, until)
-}
-
-async function checkBotBasedSession(evaluate, until, botId, cdp) {
-  const createMenu = '.bt-leftcol button[aria-label="新建"]'
-  await until(`document.querySelector(${JSON.stringify(createMenu)})`, 'the team creation menu', 10_000)
-  await evaluate(`document.querySelector(${JSON.stringify(createMenu)}).click()`)
-  const option = label => `Array.from(document.querySelectorAll('.bt-newchat [role="option"]')).find(row => row.innerText.trim() === ${JSON.stringify(label)})`
-  await until(option('新会话'), 'the new session option', 10_000)
-  await evaluate(`${option('新会话')}.click()`)
-  await until(option('Chief'), 'the source Bot choice', 10_000)
-  await evaluate(`${option('Chief')}.click()`)
-  await until(option('DeepSeek Harness'), 'the DSH engine choice', 10_000)
-  const stateRead = `fetch('api/bot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'state', payload: {} }) }).then(r => r.json()).then(r => r.value)`
-  const sessionCount = `${stateRead}.then(v => v.agents.reduce((count, group) => count + group.sessions.length, 0))`
-  const compose = "document.querySelector('.bt-agent-draft textarea')"
-  const send = "document.querySelector('.bt-agent-draft button[type=submit]')"
-  const unsubmittedCount = await evaluate(sessionCount)
-  await evaluate(`${option('DeepSeek Harness')}.click()`)
-  await until(compose, 'the first-message draft', 10_000)
-  if (await evaluate(sessionCount) !== unsubmittedCount) throw new Error('Opening the draft created a Session')
-  await evaluate(`document.querySelector('.bt-agent-draft .bt-x').click()`)
-  await until(`!${compose}`, 'the discarded draft to close', 10_000)
-  if (await evaluate(sessionCount) !== unsubmittedCount) throw new Error('Discarding the draft created a Session')
-  await evaluate(`document.querySelector(${JSON.stringify(createMenu)}).click()`)
-  await until(option('新会话'), 'the new session option', 10_000)
-  await evaluate(`${option('新会话')}.click()`)
-  await until(option('Chief'), 'the source Bot choice', 10_000)
-  await evaluate(`${option('Chief')}.click()`)
-  await until(option('DeepSeek Harness'), 'the DSH engine choice', 10_000)
-  await evaluate(`${option('DeepSeek Harness')}.click()`)
-  await until(compose, 'the first-message draft to reopen', 10_000)
-  await evaluate(`${compose}.focus()`)
-  await cdp.call('Input.insertText', { text: 'First independent message' })
-  if (await evaluate(sessionCount) !== unsubmittedCount) throw new Error('Typing in the draft created a Session')
-  await until(`${send} && !${send}.disabled`, 'the first message to be ready', 10_000)
-  await evaluate(`${send}.click()`)
-  await until(`${sessionCount}.then(count => count === ${unsubmittedCount + 1})`, 'one Agent session after the first send', 15_000)
-  await until(`fetch('api/bot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'state', payload: {} }) }).then(r => r.json()).then(r => r.value.agents.some(agent => agent.sessions.some(id => id !== ${JSON.stringify(botId)} && agent.sourceNames?.[id] === 'Chief')))`, 'the Bot-based Agent session', 15_000)
-  await until("document.querySelector('main[data-classic]') && !document.querySelector('.bt-newchat')", 'the Agent conversation', 10_000)
-  if (await evaluate("document.querySelector('main[data-classic]').innerText.includes('packaged app check')")) {
-    throw new Error('the Bot-based session displays the source chat history')
-  }
-  const group = "document.querySelector('.bt-agent > button[data-agent-id]')"
-  const back = "document.querySelector('button.bt-session-list-back')"
-  const mainBot = `document.querySelector(${JSON.stringify(`.bt-list button.bt-tile[data-bot-id="${botId}"]`)})`
-  await until(group, 'the DSH Agent group in the primary list', 10_000)
-  await evaluate(`${group}.click()`)
-  await until(`!${group} && ${back} && ${mainBot} && document.querySelector('.bt-agent-sub-row[aria-current="page"]')`, 'the next-level session list with the Main Bot', 10_000)
-  const newSession = "document.querySelector('.bt-session-list-new')"
-  const archive = "document.querySelector('.bt-session-list-archive')"
-  await until(`${newSession} && ${archive}`, 'the grouped toolbar and archive footer', 10_000)
-  await evaluate(`${newSession}.click()`)
-  await until(compose, 'a new draft from the engine toolbar', 10_000)
-  await evaluate(`document.querySelector('.bt-agent-draft .bt-x').click()`)
-  if (await evaluate(sessionCount) !== unsubmittedCount + 1) throw new Error('Closing a group draft left a blank Session')
-  await evaluate(`${back}.click()`)
-  await until(`${group} && !${back} && document.querySelector('main[data-classic]')`, 'the primary list while the chat stays open', 10_000)
-  await evaluate(`${group}.click()`)
-  await until(`${back} && document.querySelector('.bt-agent-sub-row[aria-current="page"]')`, 'the same Agent session to reappear in the list', 10_000)
-  await evaluate(`${mainBot}.click()`)
-  await until(`${mainBot}?.getAttribute('aria-current') === 'page' && ${back}`, 'the Main Bot chat to open while the session list stays visible', 10_000)
-  console.log('check-packed: navigated between the sidebar list levels and opened the Main Bot from the session list')
 }
 
 async function checkComputerHelper(evaluate, until) {

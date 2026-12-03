@@ -335,16 +335,14 @@ export function install(rt) {
     const local = rt.isLocalAgentRef?.(bot?.model ?? bot?.appliedModel) === true
     const preset = await sessionPreset(local ? undefined : agentPreset !== undefined ? agentPreset : bot?.agentPreset)
     const usable = dir !== undefined && await rt.isFolder(dir)
-    if (dir !== undefined && !usable) rt.warn('ds-bot: the working folder %s is gone; %s starts in the team workspace', dir, title ?? bot?.name ?? 'session')
+    if (dir !== undefined && !usable) rt.warn('ds-bot: the working folder %s is gone; %s starts in the team workspace', dir, title)
     const known = usable ? await ctx.workspaceRegistry.resolveByPath(dir) : undefined
     const place = known !== undefined ? { workspaceId: known.id } : usable ? { cwd: dir } : { workspaceId: await ensureWorkspace() }
     const { sessionId } = await (rt.createManagedSession ?? ctx.sessionController.create.bind(ctx.sessionController))({ ...place, ...preset })
-    if (title !== undefined) {
-      await (rt.withSessionLease ?? ((_id, fn) => fn()))(sessionId, async () => {
-        const agent = await rt.resolveAgent(sessionId)
-        await ctx.sessionTitle.rename(agent.session, title)
-      })
-    }
+    await (rt.withSessionLease ?? ((_id, fn) => fn()))(sessionId, async () => {
+      const agent = await rt.resolveAgent(sessionId)
+      await ctx.sessionTitle.rename(agent.session, title)
+    })
     return sessionId
   }
 

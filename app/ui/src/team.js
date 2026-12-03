@@ -252,7 +252,7 @@ export function createTeam() {
         const nextPart = target ? currentPart(target) : open
         if (nextPart && nextPart !== open) show(nextPart)
       } else if (surface.getSnapshot().mode === 'agent') {
-        const firstAgent = indexed.agents?.find(agent => agent.sessions?.length > 0)
+        const firstAgent = (indexed.agents ?? [])[0]
         const latest = firstAgent ? (latestAgentSession(firstAgent.id) ?? firstAgent.sessions?.[0]) : undefined
         if (latest) show(latest)
       } else {
@@ -538,8 +538,7 @@ export function createTeam() {
       surface.set({ mode: nextMode })
       const snap = roster.getSnapshot()
       if (nextMode === 'agent') {
-        const agent = snap.agents?.find(group => group.sessions?.length > 0)
-          ?? snap.agents?.find(group => group.engine === undefined)
+        const agent = (snap.agents ?? [])[0]
         if (lastAgentSession && snap.agentOf?.[lastAgentSession] !== undefined) {
           actions.openAgentSession(lastAgentSession)
           return
@@ -547,8 +546,14 @@ export function createTeam() {
         if (agent) {
           const latest = latestAgentSession(agent.id)
           if (latest) { actions.openAgentSession(latest); return }
+          if (!snap.readOnly) {
+            try { await actions.newAgentSession(agent.id) } catch (error) { actions.reportError?.(error, 'agent-session') }
+          }
+          return
         }
-        if (!snap.readOnly) actions.openAgentDraft(agent?.id)
+        if (!snap.readOnly) {
+          try { await actions.addAgent() } catch (error) { actions.reportError?.(error, 'agent-session') }
+        }
         return
       }
       const targetTeam = lastTeamSession && (snap.byId?.[lastTeamSession] !== undefined || snap.roomsById?.[lastTeamSession] !== undefined)
@@ -629,21 +634,6 @@ export function createTeam() {
         }
       })
     },
-    openAgentDraftFromBot: (botId, engine, name) => actions.openSessionDraft({ botId, engine, name }),
-    openAgentDraft: (agentId) => {
-      const snap = roster.getSnapshot()
-      if (snap.readOnly) return
-      const group = snap.agentsById?.[agentId]
-      if (!group && agentId !== undefined) return
-      const active = shown.getSnapshot()
-      const sourceSessionId = group?.sessions.includes(active) ? active : latestAgentSession(agentId)
-      actions.openSessionDraft({ agentId, name: group?.name ?? 'DSH Agent', sourceSessionId, workspaceId: sessions.getSnapshot().byId[sourceSessionId]?.workspaceId })
-    },
-    submitAgentDraft: async (target, text, attachments) => {
-      const { sessionId } = await actions.sendSessionDraft(target, text, attachments)
-      if (ui.getSnapshot().newChat === 'agent-draft' && ui.getSnapshot().agentDraft === target) actions.openAgentSession(sessionId)
-      void refreshClassicSessions()
-    },
     addAgent: async (options = {}) => {
       const agentPreset = typeof options?.agentPreset === 'string' && options.agentPreset.trim() !== '' ? options.agentPreset.trim() : undefined
       const agent = await after(call('add-agent', agentPreset ? { agentPreset } : {}))
@@ -655,7 +645,7 @@ export function createTeam() {
       const agent = roster.getSnapshot().agentsById?.[agentId]
       if (agent === undefined) return undefined
       const latest = latestAgentSession(agentId)
-      if (latest === undefined) return actions.openAgentDraft(agentId)
+      if (latest === undefined) return actions.newAgentSession(agentId)
       actions.openAgentSession(latest)
       return latest
     },
@@ -667,13 +657,11 @@ export function createTeam() {
       const existing = agentNewInFlight.get(flightKey)
       if (existing) return existing
       const workPromise = (async () => {
-        const active = shown.getSnapshot()
-        const sourceSessionId = agent.sessions?.includes(active) ? active : latestAgentSession(agentId)
-        const workspaceId = sessions.getSnapshot().byId[sourceSessionId]?.workspaceId
+        const latest = latestAgentSession(agentId)
+        const latestRow = latest ? sessions.getSnapshot().byId[latest] : undefined
         const { sessionId } = await after(call('agent-session', {
           agentId,
-          sourceSessionId,
-          ...(workspaceId ? { workspaceId } : {}),
+          ...(latestRow?.workspaceId ? { workspaceId: latestRow.workspaceId } : {}),
           ...(agentPreset ? { agentPreset } : {}),
         }))
         editRow(sessionId, row => ({ ...row, id: sessionId, updatedAt: Date.now(), blank: true }))
@@ -699,11 +687,6 @@ export function createTeam() {
       }
       void refreshClassicSessions()
     },
-    restoreAgentSession: async (agentId, sessionId) => {
-      await after(call('agent-restore', { agentId, sessionId }))
-      void refreshClassicSessions()
-    },
-    refreshArchivedSessions: async () => { await pull(); await refreshClassicSessions() },
     renameAgentSession: async (agentId, sessionId, title) => {
       await after(call('agent-rename', { agentId, sessionId, title }))
       const clean = String(title ?? '').trim()
@@ -762,8 +745,7 @@ export function createTeam() {
     createClassicSession: (options = {}) => {
       const snap = roster.getSnapshot()
       if (snap.readOnly) return undefined
-      const agent = snap.agents?.find(group => group.engine === undefined)
-      if (!options.agentPreset) return actions.openAgentDraft(agent?.id)
+      const agent = (snap.agents ?? [])[0]
       return agent ? actions.newAgentSession(agent.id, options) : actions.addAgent(options)
     },
     startPresetCreator: async () => {

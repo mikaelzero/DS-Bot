@@ -770,17 +770,19 @@ export function visibleSidebarTargets(roster, sessionsById = {}, activeId = null
   return targets
 }
 
-// Match the Classic sidebar: DSH sessions first, then each native engine's sessions.
+/**
+ * Computes visible Classic Agent sessions in exact `ClassicSidebar` display order:
+ * primary agent only, sorted by updatedAt descending then array order descending.
+ */
 export function visibleClassicSessions(roster, sessionsById = {}) {
-  const groups = roster?.agents ?? []
-  const dsh = groups.find(group => group.engine === undefined)
-  const ordered = [...(dsh ? [dsh] : []), ...groups.filter(group => group.engine !== undefined)]
-  return ordered.flatMap(agent => (agent.sessions ?? [])
+  const agent = (roster?.agents ?? [])[0]
+  if (!agent) return []
+  return (agent.sessions ?? [])
     .map((sid, order) => ({
       id: sid,
       agentId: agent.id,
       order,
       updatedAt: activityTime(sessionsById?.[sid]?.updatedAt),
     }))
-    .sort((a, b) => (b.updatedAt - a.updatedAt) || (b.order - a.order)))
+    .sort((a, b) => (b.updatedAt - a.updatedAt) || (b.order - a.order))
 }

@@ -103,22 +103,6 @@ export function install(rt) {
   // Photos and files staged by `stage-image` / `stage-file`, kept until the message that names them is sent.
   const staged = new Map()
   const stagedFiles = new Map()
-  // Retain a created session across a rejected or retried first send.
-  const draftSessions = new Map()
-  function draftSession(body, remote) {
-    const create = () => body.botId !== undefined
-      ? rt.createAgentSessionFromBot(body.botId, body.engine)
-      : rt.createAgentSessionForDraft(body.agentId, body.workspaceId, body.sourceSessionId)
-    if (typeof body.requestId !== 'string' || !/^[a-f0-9-]{36}$/u.test(body.requestId)) return create()
-    const key = JSON.stringify([remote, body.requestId, body.botId, body.engine, body.agentId, body.workspaceId, body.sourceSessionId])
-    const cached = draftSessions.get(key)
-    if (cached) return cached
-    const pending = create()
-    draftSessions.set(key, pending)
-    if (draftSessions.size > 256) draftSessions.delete(draftSessions.keys().next().value)
-    void pending.catch(() => { if (draftSessions.get(key) === pending) draftSessions.delete(key) })
-    return pending
-  }
   const stagedTotalBytes = () => {
     let total = 0
     for (const entry of staged.values()) total += entry.byteLength ?? 0
@@ -382,9 +366,9 @@ export function install(rt) {
     // Each Bot's side chats, in creation order. The answers never join the
     // model-visible history; the side panel reads them here.
     sideChats: rt.sideView?.() ?? {},
-    // The team's independent session groups, one per engine.
-    agents: rt.agentsView?.() ?? Object.values(state.agents),
-    // Sidebar sections that group Bots, group chats and independent sessions by workflow.
+    // The team's DSH Agent (at most one): plain dsh Sessions, not Bots.
+    agents: rt.agentsView(),
+    // Sidebar sections that group Bots, group chats and the DSH Agent by workflow.
     sections: state.sections ?? [],
     // Key names and who may use them; values never leave the host.
     secrets: rt.secretsView(),
@@ -1075,20 +1059,13 @@ export function install(rt) {
           return ok(await rt.agentPage(String(body.agentId ?? ''), body.cursor ?? undefined, body.steps === true))
         case 'agent-session':
           await rt.load()
-          return ok({ sessionId: await rt.createAgentSession(body.agentId, body.workspaceId, body.agentPreset, body.sourceSessionId) })
-        case 'agent-session-from-bot':
-          await rt.load()
-          return ok({ sessionId: await rt.createAgentSessionFromBot(body.botId, body.engine) })
+          return ok({ sessionId: await rt.createAgentSession(body.agentId, body.workspaceId, body.agentPreset) })
         case 'agent-adopt':
           await rt.load()
           return ok({ sessionId: await rt.adoptAgentSession(body.agentId, body.sessionId) })
         case 'agent-archive':
           await rt.load()
           await rt.archiveAgentSession(body.agentId, body.sessionId)
-          return ok(true)
-        case 'agent-restore':
-          await rt.load()
-          await rt.restoreAgentSession(body.agentId, body.sessionId)
           return ok(true)
         case 'agent-rename':
           await rt.load()
@@ -1364,13 +1341,11 @@ export function install(rt) {
           stagedFiles.set(id, { name, bytes: decoded.bytes, byteLength: decoded.bytes.length, at: now })
           return ok({ id })
         }
-        case 'agent-session-send':
         case 'send': {
-          const newAgentSession = endpoint === 'agent-session-send'
           const text = String(body.text ?? '').trim()
           const ids = Array.isArray(body.images) ? body.images.map(String) : []
           const fileIds = Array.isArray(body.files) ? body.files.map(String) : []
-          if ((text === '' && ids.length === 0 && fileIds.length === 0) || (!newAgentSession && typeof body.sessionId !== 'string')) return fail('Nothing to send', 'bot/invalid')
+          if ((text === '' && ids.length === 0 && fileIds.length === 0) || typeof body.sessionId !== 'string') return fail('Nothing to send', 'bot/invalid')
           if (new Set(ids).size !== ids.length || new Set(fileIds).size !== fileIds.length) return fail('Duplicate attachment reference', 'bot/invalid')
           sweepStaged(Date.now())
           const images = ids.map(id => staged.get(id))
@@ -1386,9 +1361,8 @@ export function install(rt) {
           const mode = body.mode === 'steer' ? 'steer' : 'queue'
           try {
             await rt.load()
-            const sessionId = newAgentSession ? await draftSession(body, remote) : body.sessionId
             await rt.sendUser({
-              sessionId,
+              sessionId: body.sessionId,
               ...(requestId !== undefined ? { requestId } : {}),
               ownerComposer: meta?.ownerComposer === true,
               mode,
@@ -1398,7 +1372,7 @@ export function install(rt) {
               ],
               ...(files.length > 0 ? { files } : {}),
             })
-            return ok(newAgentSession ? { sessionId } : true)
+            return ok(true)
           } catch (error) {
             const now = Date.now()
             for (const [id, entry] of claimedImages) {

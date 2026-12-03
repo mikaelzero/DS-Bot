@@ -640,18 +640,6 @@ export function apply(ctx) {
       setPlain(true)
       show(sessionId)
     },
-    openAgentDraftFromBot: (botId, engine, name) => actions.openSessionDraft({ botId, engine, name }),
-    openAgentDraft: (agentId) => {
-      const group = roster.getSnapshot().agentsById[agentId]
-      if (!group) return
-      const active = mainView()
-      const sourceSessionId = group.sessions.includes(active) ? active : latestAgentSession(agentId, ctx.sessions.list.getSnapshot())
-      actions.openSessionDraft({ agentId, name: group.name, sourceSessionId, workspaceId: workspaceOf(sourceSessionId) })
-    },
-    submitAgentDraft: async (target, text, attachments) => {
-      const { sessionId } = await actions.sendSessionDraft(target, text, attachments)
-      if (ui.getSnapshot().newChat === 'agent-draft' && ui.getSnapshot().agentDraft === target) actions.openAgentSession(sessionId)
-    },
     addAgent: async () => {
       const agent = await after(call('add-agent'))
       if (agent?.sessions?.[0] !== undefined) actions.openAgentSession(agent.sessions[0])
@@ -662,7 +650,7 @@ export function apply(ctx) {
       if (agent === undefined) return
       const list = ctx.sessions.list.getSnapshot()
       const latest = latestAgentSession(agentId, list)
-      if (latest === undefined) return actions.openAgentDraft(agentId)
+      if (latest === undefined) return actions.newAgentSession(agentId)
       actions.openAgentSession(latest)
     },
     newAgentSession: async (agentId) => {
@@ -671,16 +659,15 @@ export function apply(ctx) {
       // One create per Agent at a time, so two clicks in a row make one Session.
       return singleFlight(agentNewInFlight, agentId, async () => {
         const list = ctx.sessions.list.getSnapshot()
-        const active = mainView()
-        const sourceSessionId = agent.sessions?.includes(active) ? active : latestAgentSession(agentId, list)
+        const latest = latestAgentSession(agentId, list)
         const pending = pendingAgentSession.get(agentId)
         if (pending !== undefined && list.byId[pending] !== undefined) pendingAgentSession.delete(agentId)
-        const reuse = agentSessionToReuse(list, sourceSessionId, pending)
-        if (reuse !== undefined && agent.sourceNames?.[reuse] === undefined) {
+        const reuse = agentSessionToReuse(list, latest, pending)
+        if (reuse !== undefined) {
           actions.openAgentSession(reuse)
           return reuse
         }
-        const { sessionId } = await after(call('agent-session', { agentId, workspaceId: workspaceOf(sourceSessionId), sourceSessionId }))
+        const { sessionId } = await after(call('agent-session', { agentId, workspaceId: workspaceOf(latest) }))
         if (ctx.sessions.list.getSnapshot().byId[sessionId] === undefined) pendingAgentSession.set(agentId, sessionId)
         actions.openAgentSession(sessionId)
         return sessionId
@@ -695,8 +682,6 @@ export function apply(ctx) {
       if (rest.length > 0) actions.openAgent(agentId)
       else if (roster.getSnapshot().mainBotId) actions.openSession(roster.getSnapshot().mainBotId)
     },
-    restoreAgentSession: (agentId, sessionId) => after(call('agent-restore', { agentId, sessionId })),
-    refreshArchivedSessions: pull,
     renameAgentSession: (agentId, sessionId, title) => after(call('agent-rename', { agentId, sessionId, title })),
     // Removing the Agent archives every Session it owns; one of them may fill the
     // main view, and it must not stay there wearing the Bot surface afterwards.

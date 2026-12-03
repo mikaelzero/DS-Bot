@@ -30,8 +30,6 @@ export function install(rt) {
   const onLocalAgent = bot => !['model', undefined].includes(rt.engineOfBot?.(bot))
   // A group's own Session only relays and has none.
   const extraDirsOfSession = (sessionId) => {
-    const source = rt.agentSessionSource?.(sessionId)
-    if (source !== undefined) return source.extraDirs ?? []
     const botId = sessionId === undefined ? undefined : rt.selfOf(sessionId)
     if (botId === undefined || onLocalAgent(rt.botOf(botId))) return []
     return extraDirsOf({ botId, roomId: rt.groupOwners.get(sessionId)?.roomId ?? rt.taskOwners?.get(sessionId)?.roomId })

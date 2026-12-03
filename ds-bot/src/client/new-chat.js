@@ -6,13 +6,11 @@ import { useEscape } from './overlay-hooks.js'
 import { CreateBot } from './create-bot.js'
 import { QUICK_EDGES, useFlip, useGlide, useMorph } from './motion.js'
 import { t } from './i18n.js'
-import { AgentLogo, useLocalAgents } from './agent-cards.js'
 import { sendsOnEnter } from './enter-key.js'
 import { PasteCard, foldPastedText } from './paste-card.js'
 
 export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   const [query, setQuery] = useState('')
-  const [sourceBot, setSourceBot] = useState(null)
   const [picked, setPicked] = useState([])
   const [group, setGroup] = useState(mode === 'group')
   // A new group chat picks its admin first, then the other members.
@@ -31,12 +29,7 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   const close = () => actions.closeOverlay()
   useEscape(close)
   const wanted = query.trim().toLowerCase()
-  const choosingSource = mode === 'session'
-  const choosingEngine = choosingSource && sourceBot !== null
-  const { agents, known: agentsKnown } = useLocalAgents(choosingSource)
-  const matches = roster.bots.filter(bot => !choosingEngine && (!choosingSource || bot.private !== true)
-    && !picked.includes(bot.id) && bot.id !== admin
-    && (wanted === '' || bot.name.toLowerCase().includes(wanted) || (bot.role ?? '').toLowerCase().includes(wanted)))
+  const matches = roster.bots.filter(bot => !picked.includes(bot.id) && bot.id !== admin && (wanted === '' || bot.name.toLowerCase().includes(wanted) || (bot.role ?? '').toLowerCase().includes(wanted)))
   const choosingAdmin = group && admin === null
   const exact = roster.bots.some(bot => bot.name.toLowerCase() === wanted)
   const pickedBots = picked.map(id => roster.byId[id]).filter(Boolean)
@@ -55,13 +48,6 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   const chooseAdmin = (bot) => {
     setAdmin(bot.id)
     setQuery('')
-    setCursor(0)
-    inputRef.current?.focus()
-  }
-  const chooseSource = (bot) => {
-    setSourceBot(bot)
-    setQuery('')
-    setError('')
     setCursor(0)
     inputRef.current?.focus()
   }
@@ -115,32 +101,18 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
     close()
   })
   const options = []
-  if (!group && picked.length === 0 && mode !== 'search' && !choosingSource && wanted === '') {
-    if (actions.openAgentDraftFromBot && !roster.readOnly) {
-      options.push({ key: 'session', icon: h(FishLogo, { size: 16 }), label: t('New session'), run: () => actions.openNewChat('session') })
-    }
+  if (!group && picked.length === 0 && mode !== 'search' && wanted === '') {
     options.push({ key: 'new', icon: h(PlusIcon), label: t('Create new Bot'), run: createBot })
     options.push({ key: 'group', icon: h(PeopleIcon), label: t('Create group chat'), run: () => { setGroup(true); setCursor(0); inputRef.current?.focus() } })
     // A team holds at most one DSH Agent; the entry exists only while there is none.
-    if (!(roster.agents ?? []).some(agent => agent.engine === undefined) && actions.addAgent) {
+    if ((roster.agents ?? []).length === 0 && actions.addAgent) {
       options.push({ key: 'agent', icon: h(FishLogo, { size: 16 }), label: t('Add DSH Agent'), run: () => run(async () => { await actions.addAgent(); close() }) })
     }
   }
-  if (choosingEngine) {
-    for (const engine of [{ route: 'dsh', name: 'DeepSeek Harness' }, ...agents]) {
-      if (!engine.name.toLowerCase().includes(wanted)) continue
-      options.push({
-        key: engine.route,
-        icon: engine.route === 'dsh' ? h(FishLogo, { size: 16 }) : h(AgentLogo, { route: engine.route, name: engine.name, size: 20 }),
-        label: engine.name,
-        run: () => actions.openAgentDraftFromBot(sourceBot.id, engine.route, engine.name),
-      })
-    }
-  }
   for (const bot of matches) {
-    options.push({ key: bot.id, bot, label: bot.name, hint: choosingAdmin ? t('Make admin') : group || picked.length > 0 ? t('Add to group chat') : undefined, run: () => choosingSource ? chooseSource(bot) : openBot(bot) })
+    options.push({ key: bot.id, bot, label: bot.name, hint: choosingAdmin ? t('Make admin') : group || picked.length > 0 ? t('Add to group chat') : undefined, run: () => openBot(bot) })
   }
-  if (wanted !== '' && !exact && mode !== 'search' && !choosingSource) options.push({ key: 'create', icon: h(PlusIcon), label: t('Create new Bot “{name}”', { name: query.trim() }), run: createBot })
+  if (wanted !== '' && !exact && mode !== 'search') options.push({ key: 'create', icon: h(PlusIcon), label: t('Create new Bot “{name}”', { name: query.trim() }), run: createBot })
   const active = Math.min(cursor, Math.max(options.length - 1, 0))
   const listed = options.map(option => option.key).join('\n')
   const glide = useGlide(`${active}\n${listed}`, { axis: 'y', ...QUICK_EDGES })
@@ -169,18 +141,14 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
   const recipients = adminBot ? [adminBot, ...pickedBots] : pickedBots
   const placeholder = recipients.length > 0 ? t('Message {name}', { name: recipients.map(bot => bot.name).join(t(' and ')) }) : t('Message Bot')
   const unpick = () => {
-    if (choosingEngine) chooseSource(null)
-    else if (picked.length > 0) setPicked(current => current.slice(0, -1))
+    if (picked.length > 0) setPicked(current => current.slice(0, -1))
     else if (admin !== null) setAdmin(null)
   }
   return h('div', { className: 'bt-pane', style: { left: paneLeft } },
-    h('div', { className: 'bt-newchat', role: 'dialog', 'aria-modal': true, 'aria-label': choosingSource ? t('New session') : mode === 'search' ? t('Search') : t('New chat') },
+    h('div', { className: 'bt-newchat', role: 'dialog', 'aria-modal': true, 'aria-label': mode === 'search' ? t('Search') : t('New chat') },
       h('div', { className: 'bt-to-wrap' },
         h('div', { className: 'bt-to' },
-          h('span', { className: 'bt-to-label' }, choosingEngine ? t('Runs on') : choosingSource ? t('Bot') : t('To:')),
-          choosingEngine ? h('span', { className: 'bt-token' },
-            h(BotMark, { bot: sourceBot, size: 16 }), sourceBot.name,
-            h('button', { type: 'button', disabled: busy, 'aria-label': t('Remove {name}', { name: sourceBot.name }), onClick: () => chooseSource(null) }, '×')) : null,
+          h('span', { className: 'bt-to-label' }, t('To:')),
           adminBot ? h('span', { key: adminBot.id, className: 'bt-token bt-token-admin', title: t('Admin') },
             h(BotMark, { bot: adminBot, size: 16 }), adminBot.name, h(AdminStar),
             h('button', { type: 'button', 'aria-label': t('Remove {name}', { name: adminBot.name }), onClick: () => setAdmin(null) }, '×')) : null,
@@ -189,15 +157,15 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
             h(BotMark, { bot: bot, size: 16 }), bot.name,
             h('button', { type: 'button', 'aria-label': t('Remove {name}', { name: bot.name }), onClick: () => setPicked(current => current.filter(id => id !== bot.id)) }, '×'))),
           h('input', {
-            ref: inputRef, autoFocus: true, value: query, 'aria-label': choosingEngine ? t('Engine') : t('Recipient'),
-            placeholder: choosingEngine ? t('Engine') : choosingSource ? t('Choose a Bot…') : mode === 'search' ? t('Search Bots…') : choosingAdmin ? t('Choose the group admin') : group ? t('Who to chat with…') : t('Start a chat with…'),
+            ref: inputRef, autoFocus: true, value: query, 'aria-label': t('Recipient'),
+            placeholder: mode === 'search' ? t('Search Bots…') : choosingAdmin ? t('Choose the group admin') : group ? t('Who to chat with…') : t('Start a chat with…'),
             onChange: (event) => { setQuery(event.target.value); setCursor(0) },
             onKeyDown: (event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return
               if (event.key === 'ArrowDown') { event.preventDefault(); scrollActiveRef.current = true; setCursor(Math.min(active + 1, options.length - 1)) }
               else if (event.key === 'ArrowUp') { event.preventDefault(); scrollActiveRef.current = true; setCursor(Math.max(active - 1, 0)) }
               else if (event.key === 'Enter' && options[active]) { event.preventDefault(); options[active].run() }
-              else if (event.key === 'Backspace' && query === '' && !busy) unpick()
+              else if (event.key === 'Backspace' && query === '') unpick()
             },
           }),
           group && admin !== null ? h('button', {
@@ -207,9 +175,9 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
           h('button', { type: 'button', className: 'bt-x', 'aria-label': t('Close new chat'), onClick: close }, '×')),
         h('div', { ref: drop, className: 'bt-drop' }, h('div', { ref: glide.box, role: 'listbox', 'aria-label': t('Recipients'), className: 'bt-drop-list' },
         h('span', { ref: glide.thumb, className: 'bt-thumb', 'aria-hidden': true }),
-        options.length === 0 ? (choosingEngine ? null : h('div', { className: 'bt-hint' }, (mode === 'search' || choosingSource) ? t('No Bots match') : t('Type a name to create a Bot')))
+        options.length === 0 ? h('div', { className: 'bt-hint' }, mode === 'search' ? t('No Bots match') : t('Type a name to create a Bot'))
           : options.map((option, index) => h('button', {
-              key: option.key, type: 'button', role: 'option', className: 'bt-option', 'aria-selected': index === active, 'data-flip': option.key, disabled: option.disabled || (choosingSource && busy),
+              key: option.key, type: 'button', role: 'option', className: 'bt-option', 'aria-selected': index === active, 'data-flip': option.key,
               onMouseMove: (event) => {
                 const x = event?.clientX
                 const y = event?.clientY
@@ -224,11 +192,10 @@ export function NewChat({ mode, sectionId = null, paneLeft, roster, actions }) {
             },
             option.bot ? h(BotMark, { bot: option.bot, size: 22 }) : h('span', { className: 'bt-option-icon' }, option.icon),
             h('span', { className: 'bt-option-label' }, option.label),
-            option.hint && (index === active || option.disabled) ? h('span', { className: 'bt-option-hint' }, option.hint) : null)),
-        choosingEngine && !agentsKnown ? h('div', { className: 'bt-hint', role: 'status' }, t('Looking for agent CLIs…')) : null))),
+            option.hint && index === active ? h('span', { className: 'bt-option-hint' }, option.hint) : null))))),
       h('div', { className: 'bt-nc-spacer' }),
       error ? h('div', { className: 'bt-error' }, error) : null,
-      choosingSource ? null : h('div', { className: 'bt-nc-compose' },
+      h('div', { className: 'bt-nc-compose' },
         pasted === null ? null : h('div', { className: 'bt-paste-dock' }, h(PasteCard, {
           text: pasted.text,
           onPutBack: () => { setMessage(current => `${current}${pasted.text}`); setPasted(null); messageRef.current?.focus() },
