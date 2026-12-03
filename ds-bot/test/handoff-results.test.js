@@ -501,7 +501,7 @@ test('a subagent that ends after its wait was given up still hands over its clos
   await settled(() => callsOf(agents, 'b').length === before + 2, waitOptions(t, 'Writer to receive late subagent result'))
   const late = callsOf(agents, 'b').at(-1)[1]
   const body = textOf(late.content)
-  assert.match(body, /^\[Work reported by subagent deep review[^\n]*\]\n\[Late answer: the user had already given up waiting for this work/)
+  assert.match(body, /^\[Work completed by subagent deep review[^\n]*\]\n\[Late answer: the user had already given up waiting for this work/)
   assert.match(body, /reviewed: three findings/)
   assert.equal(late.source.work, undefined)
   // It settles nothing twice: the one given-up result stays, and no wait is back.

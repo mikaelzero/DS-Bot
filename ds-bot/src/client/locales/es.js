@@ -1,9 +1,6 @@
 // Spanish (es) localization for DS Bot client and DSH settings namespaces.
 
 export const ES = {
-  "Reported back": "Informe recibido",
-  "Asked to start the promised work": "Se pidió al Bot que iniciara el trabajo anunciado",
-  "Work did not start after a retry.": "El trabajo no comenzó tras el reintento.",
   'Enter while running': 'Enter al ejecutar',
   'Queue': 'En cola',
   'Steer': 'Intervenir',

@@ -1,9 +1,6 @@
 // French (fr) localization for DS Bot client and DSH settings namespaces.
 
 export const FR = {
-  "Reported back": "Compte rendu reçu",
-  "Asked to start the promised work": "Le Bot a été invité à commencer le travail annoncé",
-  "Work did not start after a retry.": "Le travail n’a pas démarré après la relance.",
   'Enter while running': 'Entrée en cours d’exécution',
   'Queue': 'File d’attente',
   'Steer': 'Intervenir',

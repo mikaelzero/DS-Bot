@@ -960,7 +960,7 @@ describe('W2-A dsh-adapter + delivery + resume', () => {
     assert.equal(delivered.source.replyTo, w1.workId)
     assert.equal(delivered.source.workRef, 'W-7')
     assert.equal(delivered.source.senderName, 'Worker')
-    assert.match(delivered.content[0].text, /\[Work #W-7 reported by Worker/)
+    assert.match(delivered.content[0].text, /\[Work #W-7 completed by Worker/)
     assert.match(delivered.content[0].text, /Final verified answer/)
 
     // Finish parent's turn so fgP returns to idle before testing wait resolution guards.

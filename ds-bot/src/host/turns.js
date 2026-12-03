@@ -223,17 +223,6 @@ export function prematureCutOff(usage, route) {
 const PROMISED_WORK = /(?:^(?:收到|好的|明白|好|行|没问题|了解)[，,、。.!！：\s]*(?:我(?:现在|这就|先|马上|立刻|去|来)?(?:开始|着手|去|来|准备)?(?:排查|检查|调查|查看|看看|搜索|搜一下|分析|处理|执行|运行|跑一下|修改|修复|实现|编写|整理|验证|测试|读一下|翻一下)(?!过了|过(?:[，,。.!！、；;\s]|$)|完了|完毕|好了)|(?:现在|马上|立刻)?(?:开始|着手)(?:执行|处理|排查|检查|调查|干活|开工)(?!过了|过(?:[，,。.!！、；;\s]|$)|完了|完毕|好了)|开工(?:[。！!，,\s]|$))|^(?:开工(?:[。！!，,\s]|$)|我(?:现在|这就|先|马上|立刻)(?:开始|着手|去)(?:排查|检查|调查|查看|搜索|分析|处理|执行|运行|修改|修复|实现|编写|整理|验证|测试)(?!过了|过(?:[，,。.!！、；;\s]|$)|完了|完毕|好了))|\b(?:(?:i\s+will|i'll|let\s+me|going\s+to)\s+(?:start|begin|check|look\s+into|investigate|search|run|inspect|read|fix|implement|work\s+on)\b|(?:starting|beginning)\s+(?:the\s+)?(?:investigation|check|search|work|execution|analysis)\b|^on\s+it[,.\s!]+(?:i'll|i\s+will|let\s+me|starting|checking)\b))/i
 export const promisesWork = text => typeof text === 'string' && text.trim().length <= 240 && PROMISED_WORK.test(text.trim())
 
-// Private chat also contains questions, quotations and conditional offers. Only a
-// short, first-person commitment to immediate action warrants an unsolicited turn.
-function promisesPrivateWork(text) {
-  if (typeof text !== 'string' || text.length > 240) return false
-  const said = text.trim()
-  if (/[?？「」“”"`]|\b(?:if|unless|once|after you)\b|如果|若要|等你|待你|需要你|已经|刚才已/i.test(said)) return false
-  const opening = /^(?:收到|好的|明白|好|行|没问题|了解|我|开工|on it\b|let me\b|i['’]ll\b|i will\b)/i
-  if (opening.test(said) && promisesWork(said)) return true
-  return /(?:^|[。！!，,]\s*)(?:我(?:现在|这就|马上|立刻)?(?:直接)?(?:动手(?:修改|修复|实现|处理|执行|开发)|接手(?!了|过|完))|现在实际启动开发)(?!了|过|完)/.test(said)
-}
-
 export function install(rt) {
   const { ctx, state } = rt
 
@@ -1895,18 +1884,6 @@ export function install(rt) {
         const promisedOnly = !wroteCall && failure === undefined && reason?.kind === 'completed'
           && toolCount === 0 && lastCalled !== true && info?.role === 'room' && !info.resultRef
           && promisesWork(lastText) && !rt.callsRoomMember?.(id, info, lastText)
-        const privateChat = watched && owner !== undefined && groupOwner === undefined && !rt.taskOwners?.has(id)
-        const noAction = reason?.kind === 'completed' && !wroteCall && lastCalled !== true && toolCount + localSideEffectTools === 0
-        if (privateChat && noAction && info === undefined && entry.userInput && promisesPrivateWork(lastText)) {
-          // This is a fresh private follow-up. The original foreground turn still settles normally.
-          void rt.deliver({ toId: owner, sessionId: id, role: 'work-retry', retried: true,
-            idempotencyKey: `private-work-retry:${id}:${turn}`,
-            text: 'Continue the latest user request within its authorized scope. Use a tool for the work you promised now. If blocked, explain exactly what prevented you from starting.',
-          }).catch(error => rt.warn('ds-bot: private work continuation failed: %s', error))
-        } else if (privateChat && noAction && info?.role === 'work-retry' && !entry.userInput
-          && (promisesPrivateWork(lastText) || isSilentTurnText(lastText ?? ''))) {
-          rememberFailure(id, turn, { code: 'WORK_NOT_STARTED', message: 'Work did not start after a retry.' }, session)
-        }
         const retry = (wroteCall || promisedOnly) && info?.retried !== true && !(info?.role === 'room' && stoppedRoomTurns.has(info.exchangeId))
         const carryRoomSteps = retry && localRoom && info?.exchangeId !== undefined
         const held = rt.groupOwners.has(id) && !carryRoomSteps ? rt.takeRoomSteps?.(id) ?? '' : ''

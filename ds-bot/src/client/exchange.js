@@ -18,7 +18,7 @@ const roleTagOf = (role) => {
     case 'note': return t('Silent note')
     case 'ask_back': return t('Question')
     case 'answer': return t('Answer')
-    case 'reply': return t('Reported back')
+    case 'reply': return t('Completed')
     default: return null
   }
 }

@@ -229,7 +229,7 @@ test('a request steered into a running turn is recorded once and answered in a t
   emit('b', 'turn/end', { turn: 2, reason: { kind: 'completed' } })
   for (let count = 0; count < 200 && (agents.get('a')?.calls ?? []).length < 1; count += 1) await delay(5)
   const reply = agents.get('a').calls[0][1]
-  assert.match(textOf(reply.content), /^\[Work #W\d+ reported by Writer[^\n]*\]\n2025$/)
+  assert.match(textOf(reply.content), /^\[Work #W\d+ completed by Writer[^\n]*\]\n2025$/)
   assert.equal(reply.source.replyTo, steered.source.exchangeId)
   assert.deepEqual((await exchanges()).map(entry => entry.role), ['request', 'reply'])
 })
@@ -637,7 +637,7 @@ test('a joined request crosses a part switch and is handed back in the new part'
   for (let count = 0; count < 200 && ((agents.get('a')?.calls ?? []).length < 1 || handedBack() === undefined); count += 1) await delay(5)
   const replies = (agents.get('a')?.calls ?? []).filter(([, message]) => message.source?.role === 'reply')
   assert.deepEqual(replies.map(([, message]) => message.source.replyTo), ['e0'])
-  assert.match(textOf(replies[0][1].content), /^\[Work(?:\s+#W\d+)? reported by Writer[^\n]*\]\ndone$/)
+  assert.match(textOf(replies[0][1].content), /^\[Work(?:\s+#W\d+)? completed by Writer[^\n]*\]\ndone$/)
   assert.equal(handedBack()[0], 'followup')
   assert.equal(handedBack()[1].source.exchangeId, 'e1')
   assert.match(textOf(handedBack()[1].content), /^\[Work(?:\s+#W\d+)? from Chief · you read it during your last task; complete it now\]\nmore$/)
@@ -724,10 +724,10 @@ test('a Bot\'s answer waits for the work it handed on, and carries what came bac
   await settled(() => callsOf(agents, 'b').length === 2)
   const back = take('b')
   assert.deepEqual(await shown(), [false, {}])
-  assert.match(textOf(back.content), /^\[Work #W\d+ reported by Tester · closed · for the work Chief asked you for; your answer goes to Chief once everything you handed on is back[^\n]*\]\ntwo things to fix$/)
+  assert.match(textOf(back.content), /^\[Work #W\d+ completed by Tester · closed · for the work Chief asked you for; your answer goes to Chief once everything you handed on is back[^\n]*\]\ntwo things to fix$/)
   end('b', 'fixed both')
   await settled(() => callsOf(agents, 'a').length === 1)
-  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ reported by Writer[^\n]*\]\nfixed both\n\n\[Handed back to Writer for this work\]\n\nTester:\ntwo things to fix$/)
+  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ completed by Writer[^\n]*\]\nfixed both\n\n\[Handed back to Writer for this work\]\n\nTester:\ntwo things to fix$/)
   assert.match(await tool('list_bots', {}, 'a'), /- Writer \(Write\)\n {2}now: idle\n/)
   assert.deepEqual(await shown(), [false, {}])
   assert.deepEqual(await worksIn(team), {})
@@ -791,7 +791,7 @@ test('a message refused because its Bot waits for the result goes up as the answ
   assert.deepEqual(callsOf(agents, 'a'), [])
   end('b')
   await settled(() => callsOf(agents, 'a').length === 1)
-  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ reported by Writer[^\n]*\]\nHere is the summary: all three parts are done\.$/)
+  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ completed by Writer[^\n]*\]\nHere is the summary: all three parts are done\.$/)
   assert.deepEqual(await worksIn(team), {})
 })
 
@@ -803,7 +803,7 @@ test('a final answer replaces the refused message it kept', async (t) => {
   assert.ok(Object.values(await worksIn(team)).some(work => work.to === 'b'))
   end('b', 'The summary, final.')
   await settled(() => callsOf(agents, 'a').length === 1)
-  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ reported by Writer[^\n]*\]\nThe summary, final\.$/)
+  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ completed by Writer[^\n]*\]\nThe summary, final\.$/)
 })
 
 test('messages refused in one turn add up to the answer, and the refusal says so', async (t) => {
@@ -814,7 +814,7 @@ test('messages refused in one turn add up to the answer, and the refusal says so
   assert.equal(await tool('delegate_work', { to: 'Chief', goal: 'One more thing: part two needs a review.' }, 'b'), 'Not sent: Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. Your message was kept as your answer, after what was kept before in this turn. If you end your turn without writing any text, it goes up to Chief; any text you write for this work from now on goes up instead.')
   end('b')
   await settled(() => callsOf(agents, 'a').length === 1)
-  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ reported by Writer[^\n]*\]\nHere is the summary: all three parts are done\.\n\nOne more thing: part two needs a review\.$/)
+  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ completed by Writer[^\n]*\]\nHere is the summary: all three parts are done\.\n\nOne more thing: part two needs a review\.$/)
 })
 
 test('a message refused in a later turn replaces what an earlier turn kept, and the refusal says so', async (t) => {
@@ -831,7 +831,7 @@ test('a message refused in a later turn replaces what an earlier turn kept, and 
   assert.equal(await tool('delegate_work', { to: 'Chief', goal: 'Built and reviewed.' }, 'b'), 'Not sent: Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. Your message was kept as your answer, in place of what was kept for this work before this turn. If you end your turn without writing any text, it goes up to Chief; any text you write for this work from now on goes up instead.')
   end('b')
   await settled(() => callsOf(agents, 'a').length === 1)
-  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ reported by Writer[^\n]*\]\nBuilt and reviewed\.\n\n\[Handed back to Writer for this work\]\n\nTester:\nlooks good$/)
+  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ completed by Writer[^\n]*\]\nBuilt and reviewed\.\n\n\[Handed back to Writer for this work\]\n\nTester:\nlooks good$/)
 })
 
 test('a refused message stays the answer while the work waits for what was handed on', async (t) => {
@@ -848,7 +848,7 @@ test('a refused message stays the answer while the work waits for what was hande
   take('b')
   end('b')
   await settled(() => callsOf(agents, 'a').length === 1)
-  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ reported by Writer[^\n]*\]\nBuilt it; Tester is reviewing\.\n\n\[Handed back to Writer for this work\]\n\nTester:\nlooks good$/)
+  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ completed by Writer[^\n]*\]\nBuilt it; Tester is reviewing\.\n\n\[Handed back to Writer for this work\]\n\nTester:\nlooks good$/)
 })
 
 test('a long refused message keeps its start as the answer, and the refusal says so', async (t) => {
@@ -865,7 +865,7 @@ test('a long refused message keeps its start as the answer, and the refusal says
   assert.match(refused, /Only its first 2000 characters were kept as your answer\. To send all of it, write it in full as your answer\. If you end your turn without writing any text, that part goes up to Chief;/)
   turns.end('b')
   await settled(() => callsOf(agents, 'a').length === 1)
-  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ reported by Writer[^\n]*\]\n/)
+  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ completed by Writer[^\n]*\]\n/)
   assert.ok(textOf(callsOf(agents, 'a')[0][1].content).endsWith(`\n${report.slice(0, 2000)}`))
 })
 
@@ -884,7 +884,7 @@ test('a message refused after a long one in the same turn keeps the start of bot
   assert.match(refused, /Your message was kept as your answer, after what was kept before in this turn, but only the first 2000 characters of all of it\. To send all of it, write it in full as your answer\./)
   turns.end('b')
   await settled(() => callsOf(agents, 'a').length === 1)
-  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ reported by Writer[^\n]*\]\n/)
+  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ completed by Writer[^\n]*\]\n/)
   assert.ok(textOf(callsOf(agents, 'a')[0][1].content).endsWith(`\n${report.slice(0, 2000)}`))
 })
 
@@ -898,7 +898,7 @@ test('a message refused because a Bot further up waits goes to the direct asker,
   assert.equal(await tool('delegate_work', { to: 'Chief', goal: 'Chief, it passes.' }, 'c'), 'Not sent: Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. Your message was kept as your answer. If you end your turn without writing any text, it goes up to Writer as your answer, and reaches Chief with Writer\'s answer; any text you write for this work from now on goes up instead.')
   end('c')
   await settled(() => callsOf(agents, 'b').length === 2)
-  assert.match(textOf(take('b').content), /^\[Work #W\d+ reported by Tester · closed · for the work Chief asked you for; your answer goes to Chief once everything you handed on is back[^\n]*\]\nChief, it passes\.$/)
+  assert.match(textOf(take('b').content), /^\[Work #W\d+ completed by Tester · closed · for the work Chief asked you for; your answer goes to Chief once everything you handed on is back[^\n]*\]\nChief, it passes\.$/)
   assert.deepEqual(callsOf(agents, 'a'), [])
 })
 
@@ -915,7 +915,7 @@ test('a message refused after the turn wrote text is not kept, and the refusal s
   assert.equal(await tool('delegate_work', { to: 'Chief', goal: 'The summary.' }, 'b'), 'Not sent: Chief is waiting for the result of the work you are doing, and your answer reaches it by itself once everything you handed on is back. Your message was not kept: this turn already wrote text, and that goes up to Chief. Write the message in your final answer, or call ask_back if you need input.')
   turns.end('b')
   await settled(() => callsOf(agents, 'a').length === 1)
-  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ reported by Writer[^\n]*\]\nLet me send Chief the summary\.$/)
+  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ completed by Writer[^\n]*\]\nLet me send Chief the summary\.$/)
 })
 
 test('a queued or user-facing message to a Bot that waits for the result is not kept as the answer', async (t) => {
@@ -933,7 +933,7 @@ test('a queued or user-facing message to a Bot that waits for the result is not 
   turns.end('b')
   await settled(() => callsOf(agents, 'a').length === 1)
   const reply = textOf(callsOf(agents, 'a')[0][1].content)
-  assert.match(reply, /^\[Work #W\d+ reported by Writer[^\n]*\]/)
+  assert.match(reply, /^\[Work #W\d+ completed by Writer[^\n]*\]/)
   assert.doesNotMatch(reply, /Unrelated: review doc Z|Tell the user hi/)
 })
 
@@ -976,12 +976,12 @@ test('a result read during other work comes back in a turn of its own and goes o
   await settled(() => callsOf(agents, 'b').length === 3)
   const [kind, again] = callsOf(agents, 'b')[2]
   assert.equal(kind, 'followup')
-  assert.match(textOf(again.content), /^\[Work #W\d+ reported by Tester · closed · you read it during your last task; go on with the work it is for now · for the work Chief \[ops\] asked you for; your answer goes to Chief \[ops\] once everything you handed on is back\]\nreviewed$/)
+  assert.match(textOf(again.content), /^\[Work #W\d+ completed by Tester · closed · you read it during your last task; go on with the work it is for now · for the work Chief \[ops\] asked you for; your answer goes to Chief \[ops\] once everything you handed on is back\]\nreviewed$/)
   assert.deepEqual(callsOf(agents, 'a'), [])
   take('b')
   end('b', 'done after the review')
   await settled(() => callsOf(agents, 'a').length === 1)
-  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ reported by Writer[^\n]*\]\ndone after the review\n\n\[Handed back to Writer for this work\]\n\nTester:\nreviewed$/)
+  assert.match(textOf(callsOf(agents, 'a')[0][1].content), /^\[Work #W\d+ completed by Writer[^\n]*\]\ndone after the review\n\n\[Handed back to Writer for this work\]\n\nTester:\nreviewed$/)
 })
 
 test('deleting a Bot that waits for work it handed on tells the Bot that asked', async (t) => {
@@ -1013,7 +1013,7 @@ test('an answer that grows past 20,000 characters with what came back goes as a 
   await settled(() => callsOf(agents, 'a').length === 1)
   const [text, file] = callsOf(agents, 'a')[0][1].content
   const whole = `${'改好了。'.repeat(1500)}\n\n[Handed back to Writer for this work]\n\nTester:\n${review}`
-  assert.match(text.text, new RegExp(`^\\[Work #W\\d+ reported by Writer[^\\n]*\\]\\n\\[A long message: ${whole.length} characters\\.`))
+  assert.match(text.text, new RegExp(`^\\[Work #W\\d+ completed by Writer[^\\n]*\\]\\n\\[A long message: ${whole.length} characters\\.`))
   assert.equal(file.attachment.name, 'Answer from Writer.txt')
   assert.equal(new TextDecoder().decode(store.files.get(file.attachment.attachmentId)), whole)
 })

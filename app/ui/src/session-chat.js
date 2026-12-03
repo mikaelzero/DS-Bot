@@ -8,7 +8,6 @@ import { createElement as h, Fragment, memo, useCallback, useEffect, useMemo, us
 import { call } from '../../../ds-bot/src/client/api.js'
 import { BtwTurnTail } from '../../../ds-bot/src/client/btw.js'
 import { Bubbles, EarlierParts, NewDivider, PartLine, ThinkingRow, ToolCell, isBotTool, unseenSince } from '../../../ds-bot/src/client/cells.js'
-import { WorkNotStarted } from '../../../ds-bot/src/client/work-not-started.js'
 import { ChangesCard } from '../../../ds-bot/src/client/changes-card.js'
 import { chatFileAttributes } from '../../../ds-bot/src/client/chat-file.js'
 import { MarkdownText, fileExtension, fileSizeText, writeClipboard } from '../../../ds-bot/src/client/dsh-primitives.js'
@@ -766,7 +765,6 @@ const SessionEventRow = memo(function SessionEventRow({ row, selfId, roster, act
   switch (row.eventKind) {
     case 'update': return h('div', { className: 'bt-event' }, t('Profile updated'))
     case 'resume': return h('div', { className: 'bt-event' }, t('Picked up its work after a restart'))
-    case 'work-retry': return h('div', { className: 'bt-event' }, t('Asked to start the promised work'))
     case 'retry': return h('div', { className: 'bt-event' }, t('Asked to make the tool call it wrote as text'))
     case 'continue': return h('div', { className: 'bt-event' }, t('Went on after the failed turn'))
     case 'schedule': return h('div', { className: 'bt-event' }, row.text ? t('Scheduled task: {text}', { text: row.text }) : t('Routine started'))
@@ -1233,7 +1231,6 @@ const SessionChangesRow = memo(function SessionChangesRow({ row, sessionId, acti
 const TurnTailRow = memo(function TurnTailRow({ row, sessionId, useRoster, actions }) {
   if (typeof actions?.turnFacts !== 'function' || typeof actions?.watchTurns !== 'function') return null
   return h(Fragment, null,
-    h(WorkNotStarted, { turn: row.turn, sessionId, useRoster }),
     h(BtwTurnTail, { turn: row.turnInfo, sessionId, useRoster, actions }),
     h(LearningTurnTail, { turn: row.turnInfo, sessionId, useRoster, actions }))
 })

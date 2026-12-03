@@ -1,9 +1,6 @@
 // Japanese (ja) localization for DS Bot client and DSH settings namespaces.
 
 export const JA = {
-  "Reported back": "報告済み",
-  "Asked to start the promised work": "予告した作業を開始するよう再度依頼しました",
-  "Work did not start after a retry.": "再試行後も作業は開始されませんでした。",
   'Enter while running': '実行中の Enter',
   'Queue': 'キュー',
   'Steer': '割り込み',

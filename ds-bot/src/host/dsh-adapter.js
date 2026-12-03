@@ -1974,7 +1974,7 @@ export function install(rt) {
         const goesOn = grandAsker === undefined ? '' : ` · for the work ${grandAsker} asked you for; your answer goes to ${grandAsker} once everything you handed on is back`
         let renderedText
         if (outcome === 'done') {
-          const header = `[Work${tag} reported by ${senderName} · closed${goesOn}; check the report against the request. Continue unfinished work or tell the user what is blocked]`
+          const header = `[Work${tag} completed by ${senderName} · closed${goesOn}; reply [PASS] if nothing needs to be told to the user]`
           renderedText = typeof displayBody === 'string' && displayBody !== '' ? `${header}\n${displayBody}` : header
         } else if (outcome === 'failed') {
           const errDetail = failure?.code

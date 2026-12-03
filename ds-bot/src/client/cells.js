@@ -1,4 +1,3 @@
-import { WorkNotStarted } from './work-not-started.js'
 import { createElement as h, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MarkdownText, writeClipboard } from './dsh-primitives.js'
@@ -1512,7 +1511,6 @@ export function TriggerCell({ node, sessionId, openFile, useRoster, useSessions,
       }
       // A request carried on keeps its role, but its message line was shown already.
       if (source.role === 'resume' || source.resumed === true) return h('div', { className: 'bt-event' }, t('Picked up its work after a restart'))
-      if (source.role === 'work-retry') return h('div', { className: 'bt-event' }, t('Asked to start the promised work'))
       if (source.role === 'retry' || source.retried === true) return h('div', { className: 'bt-event' }, t('Asked to make the tool call it wrote as text'))
       // The repair card's Retry: the user's message is not sent again, nor is the note to the Bot.
       if (source.role === 'continue') return h('div', { className: 'bt-event' }, t('Went on after the failed turn'))
@@ -1626,7 +1624,7 @@ export const unseenSince = (visit, time) => typeof visit?.seen === 'number' && t
 // An entry in DSH's own turn tail, after what other plugins put there (the cards of
 // the files a turn delivered). The tail sits right before the next turn's first row,
 // so the separator for a pause between turns renders here.
-export function TurnTailCell({ turn: location, sessionId, useRoster, useTurnClock, useUi, actions }) {
+export function TurnTailCell({ turn: location, sessionId, useTurnClock, useUi, actions }) {
   const turn = location.turn
   // DSH builds the tail from the turn's end, so it is there.
   const time = location.end.time
@@ -1643,8 +1641,8 @@ export function TurnTailCell({ turn: location, sessionId, useRoster, useTurnCloc
     const start = nextTurnStart(state[sessionId] ?? {}, turn)
     return start !== undefined && start > visit.seen && start <= visit.entered
   })
+  if (!label && !fresh) return null
   return h(Fragment, null,
-    h(WorkNotStarted, { turn, sessionId, useRoster }),
     label ? h('div', { className: 'bt-time-sep', role: 'separator' }, label) : null,
     fresh ? h(NewDivider) : null)
 }
